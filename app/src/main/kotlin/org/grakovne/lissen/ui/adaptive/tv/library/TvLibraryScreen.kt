@@ -1,0 +1,359 @@
+package org.grakovne.lissen.ui.adaptive.tv.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.tv.material3.Icon
+import androidx.tv.material3.IconButton
+import androidx.tv.material3.Text
+import coil3.ImageLoader
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import org.grakovne.lissen.R
+import org.grakovne.lissen.common.LibraryOrderingConfiguration
+import org.grakovne.lissen.domain.LibraryEntry
+import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.RecentBook
+import org.grakovne.lissen.ui.adaptive.tv.TV_CARD_SPACING
+import org.grakovne.lissen.ui.adaptive.tv.TV_CARD_WIDTH
+import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
+import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
+import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.navigation.AppNavigationService
+import org.grakovne.lissen.viewmodel.CachingModelView
+import org.grakovne.lissen.viewmodel.LibraryViewModel
+import org.grakovne.lissen.viewmodel.PlayerViewModel
+import org.grakovne.lissen.viewmodel.SettingsViewModel
+
+/**
+ * 10-foot library screen: continue-listening row plus a cover grid of focusable cards. Reuses
+ * the phone ViewModels untouched — presentation only. No touch affordances: refresh happens on
+ * entry and via a focusable action, search via a focusable text field.
+ */
+@Composable
+fun TvLibraryScreen(
+  navController: AppNavigationService,
+  libraryViewModel: LibraryViewModel = hiltViewModel(),
+  playerViewModel: PlayerViewModel = hiltViewModel(),
+  settingsViewModel: SettingsViewModel = hiltViewModel(),
+  cachingModelView: CachingModelView = hiltViewModel(),
+  imageLoader: ImageLoader,
+  linkedSearchToken: String? = null,
+) {
+  val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
+
+  val recentBooks: List<RecentBook> by libraryViewModel.recentBooks.collectAsState()
+  val searchRequested by libraryViewModel.searchRequested.collectAsState()
+  val searchToken by libraryViewModel.searchToken.collectAsState()
+  val preferredLibrary by settingsViewModel.preferredLibrary.collectAsState()
+  val preparingError by playerViewModel.preparingError.collectAsState()
+
+  var currentLibraryId by rememberSaveable { mutableStateOf("") }
+  var localCacheUpdatedAt by rememberSaveable { mutableStateOf(0L) }
+  var currentOrdering by rememberSaveable(stateSaver = LibraryOrderingConfiguration.saver) {
+    mutableStateOf(LibraryOrderingConfiguration.default)
+  }
+
+  val library = libraryViewModel.getPager(searchRequested).collectAsLazyPagingItems()
+
+  fun refreshContent() {
+    coroutineScope.launch {
+      if (settingsViewModel.hasCredentials().not()) {
+        navController.showLogin()
+        return@launch
+      }
+
+      listOf(
+        async { settingsViewModel.fetchLibraries() },
+        async { libraryViewModel.refreshLibrary() },
+        async { libraryViewModel.fetchRecentListening() },
+      ).awaitAll()
+    }
+  }
+
+  LaunchedEffect(preparingError) {
+    if (preparingError) {
+      playerViewModel.clearPlayingBook()
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    if (linkedSearchToken != null) {
+      libraryViewModel.applyLinkedSearch(linkedSearchToken)
+    }
+  }
+
+  // Mirrors the phone screen's on-entry refresh: reload when the library, ordering or local
+  // cache changed since the last composition of this screen.
+  LaunchedEffect(Unit) {
+    val emptyContent = library.itemCount == 0
+    val libraryChanged = currentLibraryId != settingsViewModel.fetchPreferredLibraryId()
+    val orderingChanged = currentOrdering != settingsViewModel.fetchLibraryOrdering()
+
+    val localCacheUsing = cachingModelView.localCacheUsing()
+    val localCacheUpdated =
+      cachingModelView.fetchLatestUpdate(currentLibraryId)?.let { it > localCacheUpdatedAt }
+        ?: true
+
+    if (emptyContent || libraryChanged || orderingChanged || (localCacheUsing && localCacheUpdated)) {
+      libraryViewModel.refreshRecentListening()
+      libraryViewModel.refreshLibrary()
+
+      currentLibraryId = settingsViewModel.fetchPreferredLibraryId()
+      currentOrdering = settingsViewModel.fetchLibraryOrdering()
+      localCacheUpdatedAt = cachingModelView.fetchLatestUpdate(currentLibraryId) ?: 0L
+    }
+
+    playerViewModel.updatePlayingItem()
+    settingsViewModel.fetchLibraries()
+
+    if (settingsViewModel.hasCredentials().not()) {
+      navController.showLogin()
+    }
+  }
+
+  val libraryTitle =
+    remember(preferredLibrary) {
+      when (libraryViewModel.fetchPreferredLibraryType()) {
+        LibraryType.LIBRARY -> {
+          libraryViewModel.fetchPreferredLibraryTitle()
+            ?: context.getString(R.string.library_screen_library_title)
+        }
+
+        LibraryType.PODCAST -> {
+          libraryViewModel.fetchPreferredLibraryTitle()
+            ?: context.getString(R.string.library_screen_podcast_title)
+        }
+
+        LibraryType.UNKNOWN -> {
+          ""
+        }
+      }
+    }
+
+  val searchFieldFocusRequester = remember { FocusRequester() }
+  val focusManager = LocalFocusManager.current
+
+  Column(
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .padding(
+          horizontal = TV_OVERSCAN_HORIZONTAL,
+          vertical = TV_OVERSCAN_VERTICAL,
+        ),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(
+        text = libraryTitle,
+        style =
+          MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+          ),
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
+
+      IconButton(
+        onClick = {
+          when (searchRequested) {
+            true -> libraryViewModel.dismissSearch()
+            false -> libraryViewModel.requestSearch()
+          }
+        },
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Search,
+          contentDescription = stringResource(R.string.a11y_search),
+        )
+      }
+
+      Spacer(modifier = Modifier.width(8.dp))
+
+      IconButton(onClick = { refreshContent() }) {
+        Icon(
+          imageVector = Icons.Outlined.Refresh,
+          contentDescription = null,
+        )
+      }
+
+      Spacer(modifier = Modifier.width(8.dp))
+
+      IconButton(onClick = { navController.showSettings() }) {
+        Icon(
+          imageVector = Icons.Outlined.Settings,
+          contentDescription = stringResource(R.string.a11y_settings),
+        )
+      }
+    }
+
+    if (searchRequested) {
+      Spacer(modifier = Modifier.height(TV_CARD_SPACING))
+
+      OutlinedTextField(
+        value = searchToken,
+        onValueChange = { libraryViewModel.updateSearch(it) },
+        singleLine = true,
+        placeholder = { androidx.compose.material3.Text(stringResource(R.string.library_search_hint)) },
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .focusRequester(searchFieldFocusRequester)
+            .onPreviewKeyEvent { event ->
+              // Compose text fields hold d-pad focus on TV; move it down explicitly so the
+              // remote can leave the search field for the results grid.
+              when {
+                event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
+                  focusManager.moveFocus(FocusDirection.Down)
+                }
+
+                else -> {
+                  false
+                }
+              }
+            },
+      )
+
+      LaunchedEffect(Unit) {
+        searchFieldFocusRequester.requestFocus()
+      }
+    }
+
+    Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
+
+    LazyVerticalGrid(
+      columns = GridCells.Adaptive(TV_CARD_WIDTH),
+      horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
+      verticalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
+      contentPadding = PaddingValues(bottom = TV_OVERSCAN_VERTICAL),
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      if (!searchRequested && recentBooks.isNotEmpty()) {
+        item(key = "recent_title", span = { GridItemSpan(maxLineSpan) }) {
+          TvSectionTitle(stringResource(R.string.library_screen_continue_listening_title))
+        }
+
+        item(key = "recent_books", span = { GridItemSpan(maxLineSpan) }) {
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING)) {
+            items(recentBooks.size, key = { "recent_${recentBooks[it].id}" }) { index ->
+              val book = recentBooks[index]
+
+              TvBookCard(
+                bookId = book.id,
+                title = book.title,
+                subtitle = book.author,
+                imageLoader = imageLoader,
+                onClick = { navController.showPlayer(book.id, book.title, book.subtitle) },
+              )
+            }
+          }
+        }
+
+        item(key = "library_title", span = { GridItemSpan(maxLineSpan) }) {
+          Column {
+            Spacer(modifier = Modifier.height(TV_CARD_SPACING))
+            TvSectionTitle(libraryTitle)
+          }
+        }
+      }
+
+      items(count = library.itemCount, key = { "library_item_$it" }) {
+        when (val entry = library[it] ?: return@items) {
+          is LibraryEntry.BookEntry -> {
+            TvBookCard(
+              bookId = entry.book.id,
+              title = entry.book.title,
+              subtitle = entry.book.author,
+              imageLoader = imageLoader,
+              onClick = {
+                navController.showPlayer(entry.book.id, entry.book.title, entry.book.subtitle)
+              },
+            )
+          }
+
+          is LibraryEntry.SeriesEntry -> {
+            TvBookCard(
+              bookId = entry.coverItemIds.firstOrNull() ?: entry.id,
+              title = entry.title,
+              subtitle = entry.author,
+              imageLoader = imageLoader,
+              onClick = { navController.showLinkedSearch(entry.title) },
+            )
+          }
+
+          is LibraryEntry.AuthorEntry -> {
+            TvBookCard(
+              bookId = entry.id,
+              title = entry.name,
+              subtitle = null,
+              imageLoader = imageLoader,
+              onClick = { navController.showLinkedSearch(entry.name) },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TvSectionTitle(text: String) {
+  Text(
+    text = text,
+    style =
+      MaterialTheme.typography.titleLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground,
+      ),
+    maxLines = 1,
+  )
+}
