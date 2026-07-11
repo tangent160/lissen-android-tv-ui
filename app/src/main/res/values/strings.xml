@@ -271,4 +271,11 @@
     <string name="import_config_title">Import configuration</string>
     <string name="import_config_description">Restore app preferences from a file</string>
     <string name="import_config_failed_toast">Unable to import configuration, file may be invalid</string>
+    <string name="tv_settings_screen_dimming_title">Screen dimming</string>
+    <string name="tv_settings_dim_timeout_title">Dim screen after</string>
+    <string name="tv_settings_dim_timeout_off">Off</string>
+    <string name="tv_settings_dim_timeout_seconds">%1$d s</string>
+    <string name="tv_settings_dim_timeout_minutes">%1$d min</string>
+    <string name="tv_settings_dim_opacity_title">Dimming strength</string>
+    <string name="tv_settings_dim_opacity_percent">%1$d%%</string>
 </resources>

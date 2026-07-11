@@ -1,0 +1,153 @@
+package org.grakovne.lissen.ui.adaptive.tv.player
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
+import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
+import org.grakovne.lissen.ui.adaptive.tv.settings.TvPreferences
+import org.grakovne.lissen.ui.adaptive.tv.settings.rememberTvPreferences
+
+/**
+ * Inactivity screensaver for the TV player: after the [TvPreferences] dim timeout of playback
+ * with no remote input, fades a scrim over [content] at the configured opacity, keeping a faint
+ * title/progress line visible.
+ * Any key press wakes the screen; that wake press (down and matching up events) is consumed so
+ * it never activates the focused control. The timer resets on any input and while paused.
+ *
+ * TVs expose no backlight API to apps, so a scrim is the correct dimming mechanism.
+ */
+@Composable
+fun TvDimContainer(
+  isPlaying: Boolean,
+  overlayTitle: String?,
+  overlaySubtitle: String?,
+  content: @Composable () -> Unit,
+) {
+  val tvPreferences = rememberTvPreferences()
+  val dimTimeoutSeconds by tvPreferences.dimTimeoutSecondsFlow
+    .collectAsState(initial = tvPreferences.getDimTimeoutSeconds())
+  val dimOpacity by tvPreferences.dimOpacityFlow
+    .collectAsState(initial = tvPreferences.getDimOpacity())
+
+  var dimmed by remember { mutableStateOf(false) }
+  var wakeKeyPending by remember { mutableStateOf(false) }
+  var interactionNonce by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(isPlaying, interactionNonce, dimTimeoutSeconds) {
+    if (!isPlaying || dimTimeoutSeconds <= TvPreferences.DIM_TIMEOUT_DISABLED) {
+      dimmed = false
+      return@LaunchedEffect
+    }
+
+    delay(dimTimeoutSeconds * 1_000L)
+    dimmed = true
+  }
+
+  val scrimAlpha by animateFloatAsState(
+    targetValue = if (dimmed) dimOpacity else 0f,
+    animationSpec = tween(durationMillis = if (dimmed) DIM_FADE_IN_MS else DIM_FADE_OUT_MS),
+    label = "tvDimScrimAlpha",
+  )
+
+  Box(
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .onPreviewKeyEvent { event ->
+          when {
+            dimmed -> {
+              if (event.type == KeyEventType.KeyDown) {
+                dimmed = false
+                wakeKeyPending = true
+                interactionNonce++
+              }
+              true
+            }
+
+            wakeKeyPending -> {
+              if (event.type == KeyEventType.KeyUp) {
+                wakeKeyPending = false
+              }
+              true
+            }
+
+            else -> {
+              interactionNonce++
+              false
+            }
+          }
+        },
+  ) {
+    content()
+
+    if (scrimAlpha > 0f) {
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha)),
+      ) {
+        Column(
+          modifier =
+            Modifier
+              .align(Alignment.BottomStart)
+              .padding(
+                horizontal = TV_OVERSCAN_HORIZONTAL,
+                vertical = TV_OVERSCAN_VERTICAL,
+              ),
+        ) {
+          overlayTitle?.let {
+            Text(
+              text = it,
+              style =
+                MaterialTheme.typography.titleMedium.copy(
+                  color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+                ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          overlaySubtitle?.let {
+            Text(
+              text = it,
+              style =
+                MaterialTheme.typography.bodyMedium.copy(
+                  color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+                ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private const val DIM_TEXT_ALPHA = 0.4f
+private const val DIM_FADE_IN_MS = 1_500
+private const val DIM_FADE_OUT_MS = 200

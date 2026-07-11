@@ -160,202 +160,210 @@ fun TvPlayerScreen(
   val chapters = playingBook?.chapters.orEmpty()
   val chapterTitle = chapters.getOrNull(currentChapterIndex)?.title
 
-  Row(
-    modifier =
-      Modifier
-        .fillMaxSize()
-        .padding(
-          horizontal = TV_OVERSCAN_HORIZONTAL,
-          vertical = TV_OVERSCAN_VERTICAL,
-        ),
-    horizontalArrangement = Arrangement.spacedBy(TV_SECTION_SPACING),
+  TvDimContainer(
+    isPlaying = isPlaying,
+    overlayTitle = playingBook?.title ?: bookTitle,
+    overlaySubtitle =
+      "${currentChapterPosition.toInt().formatTime()} / " +
+        currentChapterDuration.toInt().formatTime(),
   ) {
-    val imageRequest =
-      remember(bookId) {
-        ImageRequest
-          .Builder(context)
-          .data(BookCoverKey(bookId))
-          .build()
-      }
-
-    AsyncShimmeringImage(
-      imageRequest = imageRequest,
-      imageLoader = imageLoader,
-      contentDescription = null,
-      contentScale = ContentScale.FillBounds,
+    Row(
       modifier =
         Modifier
-          .fillMaxHeight()
-          .aspectRatio(1f, matchHeightConstraintsFirst = true)
-          .clip(RoundedCornerShape(8.dp))
-          .align(Alignment.CenterVertically),
-      error = painterResource(R.drawable.cover_fallback),
-    )
-
-    Column(
-      modifier =
-        Modifier
-          .weight(1f)
-          .fillMaxHeight(),
-      verticalArrangement = Arrangement.Center,
+          .fillMaxSize()
+          .padding(
+            horizontal = TV_OVERSCAN_HORIZONTAL,
+            vertical = TV_OVERSCAN_VERTICAL,
+          ),
+      horizontalArrangement = Arrangement.spacedBy(TV_SECTION_SPACING),
     ) {
-      Text(
-        text = playingBook?.title ?: bookTitle,
-        style =
-          MaterialTheme.typography.headlineMedium.copy(
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-          ),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
+      val imageRequest =
+        remember(bookId) {
+          ImageRequest
+            .Builder(context)
+            .data(BookCoverKey(bookId))
+            .build()
+        }
+
+      AsyncShimmeringImage(
+        imageRequest = imageRequest,
+        imageLoader = imageLoader,
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        modifier =
+          Modifier
+            .fillMaxHeight()
+            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+            .clip(RoundedCornerShape(8.dp))
+            .align(Alignment.CenterVertically),
+        error = painterResource(R.drawable.cover_fallback),
       )
 
-      (chapterTitle ?: bookSubtitle)
-        ?.takeIf { it.isNotBlank() }
-        ?.let {
-          Spacer(modifier = Modifier.height(8.dp))
+      Column(
+        modifier =
+          Modifier
+            .weight(1f)
+            .fillMaxHeight(),
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Text(
+          text = playingBook?.title ?: bookTitle,
+          style =
+            MaterialTheme.typography.headlineMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onBackground,
+            ),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
 
-          Text(
-            text = it,
-            style =
-              MaterialTheme.typography.titleMedium.copy(
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-              ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
+        (chapterTitle ?: bookSubtitle)
+          ?.takeIf { it.isNotBlank() }
+          ?.let {
+            Spacer(modifier = Modifier.height(8.dp))
 
-      Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
+            Text(
+              text = it,
+              style =
+                MaterialTheme.typography.titleMedium.copy(
+                  color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
 
-      TvSeekBar(
-        position = currentChapterPosition,
-        duration = currentChapterDuration,
-        onSeekBack = { playerViewModel.rewind() },
-        onSeekForward = { playerViewModel.forward() },
-      )
+        Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
-      Spacer(modifier = Modifier.height(8.dp))
+        TvSeekBar(
+          position = currentChapterPosition,
+          duration = currentChapterDuration,
+          onSeekBack = { playerViewModel.rewind() },
+          onSeekForward = { playerViewModel.forward() },
+        )
 
-      Text(
-        text =
-          "${currentChapterPosition.toInt().formatTime()} / " +
-            currentChapterDuration.toInt().formatTime(),
-        style =
-          MaterialTheme.typography.bodyMedium.copy(
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-          ),
-      )
-
-      Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
-
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { playerViewModel.previousTrack() }) {
-          Icon(
-            imageVector = Icons.Outlined.SkipPrevious,
-            contentDescription = stringResource(R.string.a11y_previous_track),
-          )
-        }
-
-        IconButton(onClick = { playerViewModel.rewind() }) {
-          Icon(
-            imageVector = Icons.Outlined.FastRewind,
-            contentDescription =
-              stringResource(R.string.a11y_rewind_seconds, seekTime.rewind),
-          )
-        }
-
-        IconButton(
-          onClick = { playerViewModel.togglePlayPause() },
-          modifier = Modifier.focusRequester(playPauseFocusRequester),
-        ) {
-          Icon(
-            imageVector =
-              when (isPlaying) {
-                true -> Icons.Outlined.Pause
-                false -> Icons.Outlined.PlayArrow
-              },
-            contentDescription =
-              when (isPlaying) {
-                true -> stringResource(R.string.a11y_pause)
-                false -> stringResource(R.string.a11y_play)
-              },
-          )
-        }
-
-        IconButton(onClick = { playerViewModel.forward() }) {
-          Icon(
-            imageVector = Icons.Outlined.FastForward,
-            contentDescription =
-              stringResource(R.string.a11y_fast_forward_seconds, seekTime.forward),
-          )
-        }
-
-        IconButton(onClick = { playerViewModel.nextTrack() }) {
-          Icon(
-            imageVector = Icons.Outlined.SkipNext,
-            contentDescription = stringResource(R.string.a11y_next_track),
-          )
-        }
-
-        Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
-
-        IconButton(
-          onClick = {
-            playerViewModel.setPlaybackSpeed(nextSpeed(playbackSpeed))
-          },
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Speed,
-            contentDescription = null,
-          )
-        }
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-          text = "×$playbackSpeed",
+          text =
+            "${currentChapterPosition.toInt().formatTime()} / " +
+              currentChapterDuration.toInt().formatTime(),
           style =
             MaterialTheme.typography.bodyMedium.copy(
               color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
             ),
         )
 
-        Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
+        Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
-        IconButton(
-          onClick = { playerViewModel.setTimer(nextTimerOption(timerOption)) },
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Bedtime,
-            contentDescription = null,
-            tint =
-              when (timerOption) {
-                null -> androidx.tv.material3.LocalContentColor.current
-                else -> MaterialTheme.colorScheme.primary
-              },
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = { playerViewModel.previousTrack() }) {
+            Icon(
+              imageVector = Icons.Outlined.SkipPrevious,
+              contentDescription = stringResource(R.string.a11y_previous_track),
+            )
+          }
+
+          IconButton(onClick = { playerViewModel.rewind() }) {
+            Icon(
+              imageVector = Icons.Outlined.FastRewind,
+              contentDescription =
+                stringResource(R.string.a11y_rewind_seconds, seekTime.rewind),
+            )
+          }
+
+          IconButton(
+            onClick = { playerViewModel.togglePlayPause() },
+            modifier = Modifier.focusRequester(playPauseFocusRequester),
+          ) {
+            Icon(
+              imageVector =
+                when (isPlaying) {
+                  true -> Icons.Outlined.Pause
+                  false -> Icons.Outlined.PlayArrow
+                },
+              contentDescription =
+                when (isPlaying) {
+                  true -> stringResource(R.string.a11y_pause)
+                  false -> stringResource(R.string.a11y_play)
+                },
+            )
+          }
+
+          IconButton(onClick = { playerViewModel.forward() }) {
+            Icon(
+              imageVector = Icons.Outlined.FastForward,
+              contentDescription =
+                stringResource(R.string.a11y_fast_forward_seconds, seekTime.forward),
+            )
+          }
+
+          IconButton(onClick = { playerViewModel.nextTrack() }) {
+            Icon(
+              imageVector = Icons.Outlined.SkipNext,
+              contentDescription = stringResource(R.string.a11y_next_track),
+            )
+          }
+
+          Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
+
+          IconButton(
+            onClick = {
+              playerViewModel.setPlaybackSpeed(nextSpeed(playbackSpeed))
+            },
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Speed,
+              contentDescription = null,
+            )
+          }
+
+          Text(
+            text = "×$playbackSpeed",
+            style =
+              MaterialTheme.typography.bodyMedium.copy(
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+              ),
           )
-        }
 
-        Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
+          Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
 
-        IconButton(onClick = { chapterListVisible = !chapterListVisible }) {
-          Icon(
-            imageVector = Icons.Outlined.QueueMusic,
-            contentDescription = null,
-          )
+          IconButton(
+            onClick = { playerViewModel.setTimer(nextTimerOption(timerOption)) },
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Bedtime,
+              contentDescription = null,
+              tint =
+                when (timerOption) {
+                  null -> androidx.tv.material3.LocalContentColor.current
+                  else -> MaterialTheme.colorScheme.primary
+                },
+            )
+          }
+
+          Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
+
+          IconButton(onClick = { chapterListVisible = !chapterListVisible }) {
+            Icon(
+              imageVector = Icons.Outlined.QueueMusic,
+              contentDescription = null,
+            )
+          }
         }
       }
-    }
 
-    if (chapterListVisible) {
-      TvChapterList(
-        playingBook = playingBook,
-        currentChapterIndex = currentChapterIndex,
-        onChapterSelected = {
-          playerViewModel.setChapter(it)
-          chapterListVisible = false
-        },
-        playerViewModel = playerViewModel,
-      )
+      if (chapterListVisible) {
+        TvChapterList(
+          playingBook = playingBook,
+          currentChapterIndex = currentChapterIndex,
+          onChapterSelected = {
+            playerViewModel.setChapter(it)
+            chapterListVisible = false
+          },
+          playerViewModel = playerViewModel,
+        )
+      }
     }
   }
 }

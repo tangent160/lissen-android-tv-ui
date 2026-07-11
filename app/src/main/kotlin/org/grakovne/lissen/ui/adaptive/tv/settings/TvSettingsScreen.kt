@@ -26,6 +26,7 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.viewmodel.SettingsViewModel
+import kotlin.math.roundToInt
 
 /**
  * Minimal 10-foot settings: a focusable list covering the high-value items (library selection,
@@ -37,6 +38,12 @@ fun TvSettingsScreen(
   navController: AppNavigationService,
   viewModel: SettingsViewModel = hiltViewModel(),
 ) {
+  val tvPreferences = rememberTvPreferences()
+  val dimTimeoutSeconds by tvPreferences.dimTimeoutSecondsFlow
+    .collectAsState(initial = tvPreferences.getDimTimeoutSeconds())
+  val dimOpacity by tvPreferences.dimOpacityFlow
+    .collectAsState(initial = tvPreferences.getDimOpacity())
+
   val host by viewModel.host.collectAsState()
   val username by viewModel.username.collectAsState()
   val libraries by viewModel.libraries.collectAsState()
@@ -122,6 +129,44 @@ fun TvSettingsScreen(
         )
       }
 
+      item(key = "dimming_header") {
+        Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
+
+        Text(
+          text = stringResource(R.string.tv_settings_screen_dimming_title),
+          style =
+            MaterialTheme.typography.titleMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+            ),
+          modifier = Modifier.padding(vertical = 8.dp),
+        )
+      }
+
+      item(key = "dim_timeout") {
+        TvSettingsItem(
+          title = stringResource(R.string.tv_settings_dim_timeout_title),
+          value = dimTimeoutLabel(dimTimeoutSeconds),
+          onClick = {
+            tvPreferences.saveDimTimeoutSeconds(nextDimTimeout(dimTimeoutSeconds))
+          },
+        )
+      }
+
+      item(key = "dim_opacity") {
+        TvSettingsItem(
+          title = stringResource(R.string.tv_settings_dim_opacity_title),
+          value =
+            stringResource(
+              R.string.tv_settings_dim_opacity_percent,
+              (dimOpacity * 100).roundToInt(),
+            ),
+          onClick = {
+            tvPreferences.saveDimOpacity(nextDimOpacity(dimOpacity))
+          },
+        )
+      }
+
       item(key = "logout") {
         TvSettingsItem(
           title = stringResource(R.string.disconnect_from_server_confirm),
@@ -134,6 +179,46 @@ fun TvSettingsScreen(
     }
   }
 }
+
+@Composable
+private fun dimTimeoutLabel(seconds: Int): String =
+  when {
+    seconds <= TvPreferences.DIM_TIMEOUT_DISABLED -> {
+      stringResource(R.string.tv_settings_dim_timeout_off)
+    }
+
+    seconds < SECONDS_PER_MINUTE -> {
+      stringResource(R.string.tv_settings_dim_timeout_seconds, seconds)
+    }
+
+    else -> {
+      stringResource(R.string.tv_settings_dim_timeout_minutes, seconds / SECONDS_PER_MINUTE)
+    }
+  }
+
+private val DIM_TIMEOUT_PRESETS = listOf(0, 30, 60, 120, 300, 600, 900, 1800)
+
+private fun nextDimTimeout(current: Int): Int {
+  val index = DIM_TIMEOUT_PRESETS.indexOf(current)
+  return DIM_TIMEOUT_PRESETS[(index + 1) % DIM_TIMEOUT_PRESETS.size]
+}
+
+private fun nextDimOpacity(current: Float): Float {
+  val percent = (current * 100).roundToInt()
+
+  val next =
+    when {
+      percent >= DIM_OPACITY_MAX_PERCENT -> DIM_OPACITY_MIN_PERCENT
+      else -> (percent + DIM_OPACITY_STEP_PERCENT).coerceIn(DIM_OPACITY_MIN_PERCENT, DIM_OPACITY_MAX_PERCENT)
+    }
+
+  return next / 100f
+}
+
+private const val SECONDS_PER_MINUTE = 60
+private const val DIM_OPACITY_MIN_PERCENT = 50
+private const val DIM_OPACITY_MAX_PERCENT = 100
+private const val DIM_OPACITY_STEP_PERCENT = 5
 
 @Composable
 private fun TvSettingsItem(
