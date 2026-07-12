@@ -163,6 +163,7 @@ fun TvPlayerScreen(
   TvDimContainer(
     isPlaying = isPlaying,
     overlayTitle = playingBook?.title ?: bookTitle,
+    overlayChapter = chapterTitle,
     overlaySubtitle =
       "${currentChapterPosition.toInt().formatTime()} / " +
         currentChapterDuration.toInt().formatTime(),

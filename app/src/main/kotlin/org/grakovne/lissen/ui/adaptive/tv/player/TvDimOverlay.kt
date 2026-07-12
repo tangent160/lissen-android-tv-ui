@@ -44,6 +44,7 @@ import org.grakovne.lissen.ui.adaptive.tv.settings.rememberTvPreferences
 fun TvDimContainer(
   isPlaying: Boolean,
   overlayTitle: String?,
+  overlayChapter: String? = null,
   overlaySubtitle: String?,
   content: @Composable () -> Unit,
 ) {
@@ -108,6 +109,18 @@ fun TvDimContainer(
               text = it,
               style =
                 MaterialTheme.typography.titleMedium.copy(
+                  color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+                ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          overlayChapter?.let {
+            Text(
+              text = it,
+              style =
+                MaterialTheme.typography.bodyMedium.copy(
                   color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
                 ),
               maxLines = 1,
