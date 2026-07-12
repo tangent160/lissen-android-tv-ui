@@ -100,6 +100,7 @@ fun TvLibraryScreen(
   }
 
   val library = libraryViewModel.getPager(searchRequested).collectAsLazyPagingItems()
+  val playbackSynchronizationService = playbackSynchronizationService()
 
   fun refreshContent() {
     coroutineScope.launch {
@@ -107,6 +108,8 @@ fun TvLibraryScreen(
         navController.showLogin()
         return@launch
       }
+
+      playbackSynchronizationService.forceSync()
 
       listOf(
         async { settingsViewModel.fetchLibraries() },
