@@ -34,8 +34,9 @@ import org.grakovne.lissen.ui.adaptive.tv.settings.rememberTvPreferences
  * Inactivity screensaver for the TV player: after the [TvPreferences] dim timeout of playback
  * with no remote input, fades a scrim over [content] at the configured opacity, keeping a faint
  * title/progress line visible.
- * Any key press wakes the screen; that wake press (down and matching up events) is consumed so
- * it never activates the focused control. The timer resets on any input and while paused.
+ * Any key press wakes the screen and is also delivered to the application unchanged, so the
+ * wake press acts on the focused control (or media session) exactly as if the overlay were not
+ * there. The timer resets on any input and while paused.
  *
  * TVs expose no backlight API to apps, so a scrim is the correct dimming mechanism.
  */
@@ -53,7 +54,6 @@ fun TvDimContainer(
     .collectAsState(initial = tvPreferences.getDimOpacity())
 
   var dimmed by remember { mutableStateOf(false) }
-  var wakeKeyPending by remember { mutableStateOf(false) }
   var interactionNonce by remember { mutableIntStateOf(0) }
 
   LaunchedEffect(isPlaying, interactionNonce, dimTimeoutSeconds) {
@@ -77,28 +77,12 @@ fun TvDimContainer(
       Modifier
         .fillMaxSize()
         .onPreviewKeyEvent { event ->
-          when {
-            dimmed -> {
-              if (event.type == KeyEventType.KeyDown) {
-                dimmed = false
-                wakeKeyPending = true
-                interactionNonce++
-              }
-              true
-            }
-
-            wakeKeyPending -> {
-              if (event.type == KeyEventType.KeyUp) {
-                wakeKeyPending = false
-              }
-              true
-            }
-
-            else -> {
-              interactionNonce++
-              false
-            }
+          if (dimmed && event.type == KeyEventType.KeyDown) {
+            dimmed = false
           }
+
+          interactionNonce++
+          false
         },
   ) {
     content()
