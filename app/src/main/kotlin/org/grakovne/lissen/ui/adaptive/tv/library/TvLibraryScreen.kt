@@ -66,6 +66,7 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_CARD_WIDTH
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.adaptive.tv.sync.tvProgressSyncCoordinator
 import org.grakovne.lissen.ui.extensions.withMinimumTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.viewmodel.CachingModelView
@@ -106,7 +107,7 @@ fun TvLibraryScreen(
   }
 
   val library = libraryViewModel.getPager(searchRequested).collectAsLazyPagingItems()
-  val playbackSynchronizationService = playbackSynchronizationService()
+  val progressSyncCoordinator = tvProgressSyncCoordinator()
 
   fun refreshContent() {
     if (refreshing) return
@@ -122,8 +123,8 @@ fun TvLibraryScreen(
 
       try {
         // A failed progress sync must not abort the refresh itself
-        val syncResult = runCatching { playbackSynchronizationService.forceSync() }
-        syncResult.onFailure { Timber.e(it, "TV refresh: forceSync failed") }
+        val syncResult = runCatching { progressSyncCoordinator.syncNewestWins().getOrThrow() }
+        syncResult.onFailure { Timber.e(it, "TV refresh: progress sync failed") }
 
         val refreshResult =
           runCatching {

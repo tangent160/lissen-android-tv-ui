@@ -49,10 +49,15 @@ A few things worth knowing up front:
   play" setting dims the moment playback starts, alongside the normal timer. Both are configured
   in the TV settings screen.
 - **Tighter progress sync on TV** — pressing play pulls the latest listening position from the
-  server and resumes from there (handy when you also listen on other devices), pressing pause
-  pushes the current position immediately, and the library refresh button syncs progress before
-  reloading. All of this applies to the on-screen buttons, remote media keys, and the
-  notification alike.
+  server and resumes from there (handy when you also listen on other devices), and pressing
+  pause pushes the current position immediately. This applies to the on-screen buttons, remote
+  media keys, and the notification alike.
+- **Newest-wins sync on refresh** — the library refresh button runs a true two-way progress
+  sync before reloading: whichever side changed most recently wins. Server progress that is
+  newer than the local copy is pulled for every book (so locally downloaded books resume at the
+  right spot even offline afterwards), and if the book loaded in the player got newer server
+  progress it is seeked there; otherwise the local position is pushed to the server as before.
+  Podcast per-episode positions still reconcile when the episode is opened.
 
 ## Building and installing
 
