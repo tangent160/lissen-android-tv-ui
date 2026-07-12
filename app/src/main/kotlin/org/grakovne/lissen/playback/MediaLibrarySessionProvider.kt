@@ -10,7 +10,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaLibraryService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import org.grakovne.lissen.BuildConfig
+import org.grakovne.lissen.content.LissenMediaProvider
+import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
+import org.grakovne.lissen.playback.service.PlaybackSynchronizationService
+import org.grakovne.lissen.playback.service.ProgressSyncingPlayer
 import org.grakovne.lissen.ui.activity.AppActivity
+import org.grakovne.lissen.ui.adaptive.DeviceClass
+import org.grakovne.lissen.ui.adaptive.DeviceClassDetector
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,7 +28,21 @@ class MediaLibrarySessionProvider
     @param:ApplicationContext private val context: Context,
     private val exoPlayer: ExoPlayer,
     private val callback: MediaLibrarySessionCallback,
+    private val mediaChannel: LissenMediaProvider,
+    private val playbackPreferences: PlaybackPreferences,
+    private val synchronizationService: PlaybackSynchronizationService,
+    private val deviceClassDetector: DeviceClassDetector,
   ) {
+    private val sessionPlayer by lazy {
+      ProgressSyncingPlayer(
+        exoPlayer = exoPlayer,
+        mediaChannel = mediaChannel,
+        preferences = playbackPreferences,
+        synchronizationService = synchronizationService,
+        enabled = deviceClassDetector.deviceClass == DeviceClass.TELEVISION,
+      )
+    }
+
     @OptIn(UnstableApi::class)
     fun provideMediaLibrarySession(mediaLibraryService: MediaLibraryService): MediaLibraryService.MediaLibrarySession {
       val knownPackages =
@@ -44,7 +64,7 @@ class MediaLibrarySessionProvider
         )
       }
       return MediaLibraryService.MediaLibrarySession
-        .Builder(mediaLibraryService, exoPlayer, callback)
+        .Builder(mediaLibraryService, sessionPlayer, callback)
         .setSessionActivity(
           PendingIntent.getActivity(
             context,
