@@ -43,6 +43,8 @@ fun TvSettingsScreen(
     .collectAsState(initial = tvPreferences.getDimTimeoutSeconds())
   val dimOpacity by tvPreferences.dimOpacityFlow
     .collectAsState(initial = tvPreferences.getDimOpacity())
+  val dimImmediately by tvPreferences.dimImmediatelyFlow
+    .collectAsState(initial = tvPreferences.getDimImmediately())
 
   val host by viewModel.host.collectAsState()
   val username by viewModel.username.collectAsState()
@@ -140,6 +142,22 @@ fun TvSettingsScreen(
               color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
             ),
           modifier = Modifier.padding(vertical = 8.dp),
+        )
+      }
+
+      item(key = "dim_immediately") {
+        TvSettingsItem(
+          title = stringResource(R.string.tv_settings_dim_immediately_title),
+          value =
+            stringResource(
+              when (dimImmediately) {
+                true -> R.string.tv_settings_dim_immediately_on
+                false -> R.string.tv_settings_dim_immediately_off
+              },
+            ),
+          onClick = {
+            tvPreferences.saveDimImmediately(dimImmediately.not())
+          },
         )
       }
 

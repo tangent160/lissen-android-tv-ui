@@ -278,4 +278,7 @@
     <string name="tv_settings_dim_timeout_minutes">%1$d min</string>
     <string name="tv_settings_dim_opacity_title">Dimming strength</string>
     <string name="tv_settings_dim_opacity_percent">%1$d%%</string>
+    <string name="tv_settings_dim_immediately_title">Dim immediately on play</string>
+    <string name="tv_settings_dim_immediately_on">On</string>
+    <string name="tv_settings_dim_immediately_off">Off</string>
 </resources>

@@ -24,6 +24,12 @@ class TvPreferences
   ) {
     val dimTimeoutSecondsFlow: Flow<Int> = store.asFlow(KEY_TV_DIM_TIMEOUT_SECONDS, ::getDimTimeoutSeconds)
     val dimOpacityFlow: Flow<Float> = store.asFlow(KEY_TV_DIM_OPACITY, ::getDimOpacity)
+    val dimImmediatelyFlow: Flow<Boolean> = store.asFlow(KEY_TV_DIM_IMMEDIATELY, ::getDimImmediately)
+
+    /** When enabled, the player dims as soon as a book plays, overriding the timeout setting. */
+    fun getDimImmediately(): Boolean = store.getBoolean(KEY_TV_DIM_IMMEDIATELY, DEFAULT_DIM_IMMEDIATELY)
+
+    fun saveDimImmediately(enabled: Boolean) = store.putBoolean(KEY_TV_DIM_IMMEDIATELY, enabled)
 
     /** Seconds of playback without remote input before the player dims; [DIM_TIMEOUT_DISABLED] turns dimming off. */
     fun getDimTimeoutSeconds(): Int = store.getInt(KEY_TV_DIM_TIMEOUT_SECONDS, DEFAULT_DIM_TIMEOUT_SECONDS)
@@ -39,9 +45,11 @@ class TvPreferences
       const val DIM_TIMEOUT_DISABLED = 0
       const val DEFAULT_DIM_TIMEOUT_SECONDS = 300
       const val DEFAULT_DIM_OPACITY = 0.95f
+      const val DEFAULT_DIM_IMMEDIATELY = false
 
       private const val KEY_TV_DIM_TIMEOUT_SECONDS = "tv_dim_timeout_seconds"
       private const val KEY_TV_DIM_OPACITY = "tv_dim_opacity"
+      private const val KEY_TV_DIM_IMMEDIATELY = "tv_dim_immediately"
     }
   }
 

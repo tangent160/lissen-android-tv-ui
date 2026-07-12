@@ -33,7 +33,9 @@ import org.grakovne.lissen.ui.adaptive.tv.settings.rememberTvPreferences
 /**
  * Inactivity screensaver for the TV player: after the [TvPreferences] dim timeout of playback
  * with no remote input, fades a scrim over [content] at the configured opacity, keeping a faint
- * title/progress line visible.
+ * title/progress line visible. When the dim-immediately preference is enabled the scrim also
+ * fades in the moment playback starts and fades out on pause; a wake press while playing undims
+ * the screen, and the regular timed dimmer then re-dims it after the configured timeout.
  * Any key press wakes the screen and is also delivered to the application unchanged, so the
  * wake press acts on the focused control (or media session) exactly as if the overlay were not
  * there. The timer resets on any input and while paused.
@@ -53,13 +55,29 @@ fun TvDimContainer(
     .collectAsState(initial = tvPreferences.getDimTimeoutSeconds())
   val dimOpacity by tvPreferences.dimOpacityFlow
     .collectAsState(initial = tvPreferences.getDimOpacity())
+  val dimImmediately by tvPreferences.dimImmediatelyFlow
+    .collectAsState(initial = tvPreferences.getDimImmediately())
 
   var dimmed by remember { mutableStateOf(false) }
   var interactionNonce by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(isPlaying, interactionNonce, dimTimeoutSeconds) {
+  // Immediate mode: dim exactly when playback starts (play pressed and the book plays), undim
+  // when it pauses. This effect only re-runs on a playback state change, never on key input, so
+  // a wake press undims and the screen stays awake until the timed dimmer below kicks in again.
+  LaunchedEffect(isPlaying, dimImmediately) {
+    if (dimImmediately) {
+      dimmed = isPlaying
+    }
+  }
+
+  // Timed dimmer: runs alongside immediate mode, so after a wake press the screen still re-dims
+  // on its own after the timeout. Both dimmers just raise the same [dimmed] flag, so whichever
+  // fires first wins and the other is a no-op while the scrim is already up.
+  LaunchedEffect(isPlaying, interactionNonce, dimTimeoutSeconds, dimImmediately) {
     if (!isPlaying || dimTimeoutSeconds <= TvPreferences.DIM_TIMEOUT_DISABLED) {
-      dimmed = false
+      if (dimImmediately.not()) {
+        dimmed = false
+      }
       return@LaunchedEffect
     }
 
