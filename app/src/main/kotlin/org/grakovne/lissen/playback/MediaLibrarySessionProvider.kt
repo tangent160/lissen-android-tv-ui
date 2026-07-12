@@ -35,6 +35,7 @@ class MediaLibrarySessionProvider
   ) {
     private val sessionPlayer by lazy {
       ProgressSyncingPlayer(
+        context = context,
         exoPlayer = exoPlayer,
         mediaChannel = mediaChannel,
         preferences = playbackPreferences,

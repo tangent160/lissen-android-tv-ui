@@ -1,5 +1,6 @@
 package org.grakovne.lissen.ui.adaptive.tv.library
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -63,11 +66,13 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_CARD_WIDTH
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.extensions.withMinimumTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.viewmodel.CachingModelView
 import org.grakovne.lissen.viewmodel.LibraryViewModel
 import org.grakovne.lissen.viewmodel.PlayerViewModel
 import org.grakovne.lissen.viewmodel.SettingsViewModel
+import timber.log.Timber
 
 /**
  * 10-foot library screen: continue-listening row plus a cover grid of focusable cards. Reuses
@@ -93,6 +98,7 @@ fun TvLibraryScreen(
   val preferredLibrary by settingsViewModel.preferredLibrary.collectAsState()
   val preparingError by playerViewModel.preparingError.collectAsState()
 
+  var refreshing by remember { mutableStateOf(false) }
   var currentLibraryId by rememberSaveable { mutableStateOf("") }
   var localCacheUpdatedAt by rememberSaveable { mutableStateOf(0L) }
   var currentOrdering by rememberSaveable(stateSaver = LibraryOrderingConfiguration.saver) {
@@ -103,19 +109,44 @@ fun TvLibraryScreen(
   val playbackSynchronizationService = playbackSynchronizationService()
 
   fun refreshContent() {
+    if (refreshing) return
+
     coroutineScope.launch {
       if (settingsViewModel.hasCredentials().not()) {
         navController.showLogin()
         return@launch
       }
 
-      playbackSynchronizationService.forceSync()
+      refreshing = true
+      Timber.d("TV refresh: started")
 
-      listOf(
-        async { settingsViewModel.fetchLibraries() },
-        async { libraryViewModel.refreshLibrary() },
-        async { libraryViewModel.fetchRecentListening() },
-      ).awaitAll()
+      try {
+        // A failed progress sync must not abort the refresh itself
+        val syncResult = runCatching { playbackSynchronizationService.forceSync() }
+        syncResult.onFailure { Timber.e(it, "TV refresh: forceSync failed") }
+
+        val refreshResult =
+          runCatching {
+            withMinimumTime(500L) {
+              listOf(
+                async { settingsViewModel.fetchLibraries() },
+                async { libraryViewModel.refreshLibrary() },
+                async { libraryViewModel.fetchRecentListening() },
+              ).awaitAll()
+            }
+          }
+
+        val message =
+          when (syncResult.isSuccess && refreshResult.isSuccess) {
+            true -> R.string.tv_sync_success
+            false -> R.string.tv_sync_failed
+          }
+
+        Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
+        Timber.d("TV refresh: finished, sync=${syncResult.isSuccess} refresh=${refreshResult.isSuccess}")
+      } finally {
+        refreshing = false
+      }
     }
   }
 
@@ -223,10 +254,22 @@ fun TvLibraryScreen(
       Spacer(modifier = Modifier.width(8.dp))
 
       IconButton(onClick = { refreshContent() }) {
-        Icon(
-          imageVector = Icons.Outlined.Refresh,
-          contentDescription = null,
-        )
+        when (refreshing) {
+          true -> {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+          }
+
+          false -> {
+            Icon(
+              imageVector = Icons.Outlined.Refresh,
+              contentDescription = stringResource(R.string.a11y_refresh),
+            )
+          }
+        }
       }
 
       Spacer(modifier = Modifier.width(8.dp))

@@ -1,5 +1,7 @@
 package org.grakovne.lissen.playback.service
 
+import android.content.Context
+import android.widget.Toast
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.Dispatchers
@@ -7,6 +9,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.grakovne.lissen.R
 import org.grakovne.lissen.content.LissenMediaProvider
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
@@ -21,6 +24,7 @@ import kotlin.math.abs
  * pause pauses immediately and then pushes the local progress.
  */
 class ProgressSyncingPlayer(
+  private val context: Context,
   private val exoPlayer: ExoPlayer,
   private val mediaChannel: LissenMediaProvider,
   private val preferences: PlaybackPreferences,
@@ -40,21 +44,28 @@ class ProgressSyncingPlayer(
 
     refreshing = true
     scope.launch {
+      var syncSucceeded = false
+
       try {
-        withTimeoutOrNull(FETCH_PROGRESS_TIMEOUT_MS) {
-          withContext(Dispatchers.IO) {
-            mediaChannel
-              .fetchBook(book.id)
-              .fold(
-                onSuccess = { it.progress?.currentTime },
-                onFailure = { null },
-              )
+        val fetched: Pair<Double?, Boolean>? =
+          withTimeoutOrNull(FETCH_PROGRESS_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+              mediaChannel
+                .fetchBook(book.id)
+                .fold(
+                  onSuccess = { it.progress?.currentTime to true },
+                  onFailure = { null to false },
+                )
+            }
           }
-        }?.let { serverTime -> seekIfDrifted(book, serverTime) }
+
+        syncSucceeded = fetched?.second == true
+        fetched?.first?.let { serverTime -> seekIfDrifted(book, serverTime) }
       } catch (e: Exception) {
         Timber.w(e, "Unable to pull the latest progress for ${book.id}, playing from the local position")
       } finally {
         refreshing = false
+        showSyncToast(syncSucceeded)
         super.play()
       }
     }
@@ -64,8 +75,22 @@ class ProgressSyncingPlayer(
     super.pause()
 
     if (enabled) {
-      scope.launch { synchronizationService.forceSync() }
+      scope.launch {
+        val result = runCatching { synchronizationService.forceSync() }
+        result.onFailure { Timber.e(it, "Unable to push the local progress on pause") }
+        showSyncToast(result.isSuccess)
+      }
     }
+  }
+
+  private fun showSyncToast(success: Boolean) {
+    val message =
+      when (success) {
+        true -> R.string.tv_sync_success
+        false -> R.string.tv_sync_failed
+      }
+
+    Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
   }
 
   private fun seekIfDrifted(
