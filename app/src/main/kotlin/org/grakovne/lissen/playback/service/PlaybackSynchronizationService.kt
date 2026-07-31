@@ -127,10 +127,10 @@ class PlaybackSynchronizationService
         currentChapterIndex = currentIndex
       }
 
-      playbackSession?.let {
+      playbackSession?.let { session ->
         requestSync(
           item = currentItem,
-          it = it,
+          session = session,
           overallProgress = overallProgress,
         )
       }
@@ -138,12 +138,12 @@ class PlaybackSynchronizationService
 
     private suspend fun requestSync(
       item: DetailedItem,
-      it: PlaybackSession,
+      session: PlaybackSession,
       overallProgress: PlaybackProgress,
     ): Unit? =
       mediaChannel
         .syncProgress(
-          sessionId = it.sessionId,
+          sessionId = session.sessionId,
           detailedItem = item,
           progress = overallProgress,
         ).foldAsync(
@@ -198,14 +198,15 @@ class PlaybackSynchronizationService
 
 internal const val SYNC_INTERVAL_LONG = 45_000L
 internal const val SYNC_INTERVAL_SHORT = 5_000L
-internal const val SHORT_SYNC_WINDOW = SYNC_INTERVAL_LONG * 2 - 1
+
+private const val SHORT_SYNC_WINDOW_MS = 90_000L
 
 internal fun chooseSyncInterval(
   durationMs: Long,
   positionMs: Long,
 ): Long {
-  val nearStart = positionMs < SHORT_SYNC_WINDOW
-  val nearEnd = durationMs != C.TIME_UNSET && durationMs - positionMs < SHORT_SYNC_WINDOW
+  val nearStart = positionMs < SHORT_SYNC_WINDOW_MS
+  val nearEnd = durationMs != C.TIME_UNSET && durationMs - positionMs < SHORT_SYNC_WINDOW_MS
 
   return when (nearStart || nearEnd) {
     true -> SYNC_INTERVAL_SHORT
