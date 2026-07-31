@@ -51,6 +51,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.tv.material3.Icon
 import androidx.tv.material3.IconButton
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import kotlinx.coroutines.async
@@ -260,7 +261,9 @@ fun TvLibraryScreen(
             CircularProgressIndicator(
               modifier = Modifier.size(20.dp),
               strokeWidth = 2.dp,
-              color = MaterialTheme.colorScheme.onBackground,
+              // Inherit the tv-material button's content color, like the Icon branch does:
+              // the phone scheme's onBackground can match the button container and vanish.
+              color = LocalContentColor.current,
             )
           }
 
