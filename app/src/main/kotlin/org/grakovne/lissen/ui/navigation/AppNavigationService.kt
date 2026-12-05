@@ -34,8 +34,9 @@ class AppNavigationService(
     bookTitle: String,
     bookSubtitle: String?,
     startInstantly: Boolean = false,
+    chapterId: String? = null,
   ) {
-    host.navigate(playerRoute(bookId, bookTitle, bookSubtitle, startInstantly)) {
+    host.navigate(playerRoute(bookId, bookTitle, bookSubtitle, startInstantly, chapterId)) {
       launchSingleTop = true
     }
   }
@@ -46,11 +47,11 @@ class AppNavigationService(
 
   fun showConnectionSettings() = host.navigate(ROUTE_SETTINGS_CONNECTION)
 
-  fun showLocalUrlSettings() = host.navigate(ROUTE_SETTINGS_LOCAL_URL)
-
   fun showClientCertificateSettings() = host.navigate(ROUTE_SETTINGS_CLIENT_CERTIFICATE)
 
   fun showSeekSettings() = host.navigate(ROUTE_SETTINGS_SEEK)
+
+  fun showSleepTimerSettings() = host.navigate(ROUTE_SETTINGS_SLEEP_TIMER)
 
   fun showCachedItemsSettings() = host.navigate(ROUTE_SETTINGS_CACHED_ITEMS)
 

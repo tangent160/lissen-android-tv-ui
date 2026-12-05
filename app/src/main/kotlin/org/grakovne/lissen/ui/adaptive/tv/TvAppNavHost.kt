@@ -4,6 +4,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
@@ -19,9 +20,11 @@ import org.grakovne.lissen.ui.adaptive.tv.library.TvLibraryScreen
 import org.grakovne.lissen.ui.adaptive.tv.login.TvLoginScreen
 import org.grakovne.lissen.ui.adaptive.tv.player.TvPlayerScreen
 import org.grakovne.lissen.ui.adaptive.tv.settings.TvSettingsScreen
+import org.grakovne.lissen.ui.adaptive.tv.sync.tvPlaybackProgressSync
 import org.grakovne.lissen.ui.navigation.ARG_BOOK_ID
 import org.grakovne.lissen.ui.navigation.ARG_BOOK_SUBTITLE
 import org.grakovne.lissen.ui.navigation.ARG_BOOK_TITLE
+import org.grakovne.lissen.ui.navigation.ARG_CHAPTER_ID
 import org.grakovne.lissen.ui.navigation.ARG_LINKED_SEARCH_TOKEN
 import org.grakovne.lissen.ui.navigation.ARG_START_INSTANTLY
 import org.grakovne.lissen.ui.navigation.AppLaunchAction
@@ -39,9 +42,9 @@ import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_CLIENT_CERTIFICATE
 import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_CONFIG_BACKUP
 import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_CONNECTION
 import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_CUSTOM_HEADERS
-import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_LOCAL_URL
 import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_PLAYBACK
 import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_SEEK
+import org.grakovne.lissen.ui.navigation.ROUTE_SETTINGS_SLEEP_TIMER
 import org.grakovne.lissen.ui.navigation.playerRoute
 import org.grakovne.lissen.ui.screens.settings.advanced.AdvancedSettingsComposable
 import org.grakovne.lissen.ui.screens.settings.advanced.AppearancePreferencesScreen
@@ -49,9 +52,9 @@ import org.grakovne.lissen.ui.screens.settings.advanced.ClientCertificateSetting
 import org.grakovne.lissen.ui.screens.settings.advanced.ConfigBackupSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.ConnectionSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.CustomHeadersSettingsScreen
-import org.grakovne.lissen.ui.screens.settings.advanced.LocalUrlSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.PlaybackPreferencesScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.SeekSettingsScreen
+import org.grakovne.lissen.ui.screens.settings.advanced.SleepTimerSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.cache.CacheSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.cache.CachedItemsSettingsScreen
 
@@ -71,10 +74,14 @@ fun TvAppNavHost(
   imageLoader: ImageLoader,
   appLaunchAction: AppLaunchAction,
 ) {
+  // Sync progress on every play and pause while the app runs on a TV.
+  val playbackProgressSync = tvPlaybackProgressSync()
+  LaunchedEffect(Unit) { playbackProgressSync.install() }
+
   // Mirrors the phone start-destination logic: resolved once when the graph is first laid out.
   val startDestination =
     remember {
-      val book = playbackPreferences.getPlayingItem()
+      val book = playbackPreferences.getLastPlayingItem()
 
       when {
         sessionPreferences.hasCredentials().not() -> {
@@ -140,12 +147,17 @@ fun TvAppNavHost(
             type = NavType.BoolType
             nullable = false
           },
+          navArgument(ARG_CHAPTER_ID) {
+            type = NavType.StringType
+            nullable = true
+          },
         ),
     ) { navigationStack ->
       val bookId = navigationStack.arguments?.getString(ARG_BOOK_ID) ?: return@composable
       val bookTitle = navigationStack.arguments?.getString(ARG_BOOK_TITLE) ?: ""
       val bookSubtitle = navigationStack.arguments?.getString(ARG_BOOK_SUBTITLE)
       val startInstantly = navigationStack.arguments?.getBoolean(ARG_START_INSTANTLY) ?: false
+      val chapterId = navigationStack.arguments?.getString(ARG_CHAPTER_ID)
 
       TvPlayerScreen(
         navController = navigationService,
@@ -154,6 +166,7 @@ fun TvAppNavHost(
         bookTitle = bookTitle,
         bookSubtitle = bookSubtitle,
         playInstantly = startInstantly,
+        chapterId = chapterId,
       )
     }
 
@@ -177,10 +190,6 @@ fun TvAppNavHost(
         navController = navigationService,
         onBack = navigationService::goBack,
       )
-    }
-
-    composable(route = ROUTE_SETTINGS_LOCAL_URL) {
-      LocalUrlSettingsScreen(onBack = navigationService::goBack)
     }
 
     composable(route = ROUTE_SETTINGS_CUSTOM_HEADERS) {
@@ -211,6 +220,10 @@ fun TvAppNavHost(
 
     composable(route = ROUTE_SETTINGS_SEEK) {
       SeekSettingsScreen(onBack = navigationService::goBack)
+    }
+
+    composable(route = ROUTE_SETTINGS_SLEEP_TIMER) {
+      SleepTimerSettingsScreen(onBack = navigationService::goBack)
     }
 
     composable(route = ROUTE_SETTINGS_PLAYBACK) {

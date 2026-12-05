@@ -2,26 +2,34 @@ package org.grakovne.lissen.content
 
 import android.net.Uri
 import org.grakovne.lissen.channel.audiobookshelf.AudiobookshelfChannelProvider
+import org.grakovne.lissen.channel.audiobookshelf.common.api.ConditionalCache
 import org.grakovne.lissen.channel.common.ChannelAuthService
 import org.grakovne.lissen.channel.common.MediaChannel
 import org.grakovne.lissen.channel.common.OperationError
 import org.grakovne.lissen.channel.common.OperationResult
 import org.grakovne.lissen.common.LibraryGrouping
+import org.grakovne.lissen.common.LibraryOrderingConfiguration
 import org.grakovne.lissen.content.cache.persistent.LocalCacheRepository
 import org.grakovne.lissen.content.cache.temporary.CachedBookmarkProvider
 import org.grakovne.lissen.content.cache.temporary.CachedCoverProvider
+import org.grakovne.lissen.content.ordering.ChapterOrdering
 import org.grakovne.lissen.domain.Book
 import org.grakovne.lissen.domain.Bookmark
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.Library
 import org.grakovne.lissen.domain.LibraryEntry
 import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.MediaProgress
+import org.grakovne.lissen.domain.OfflineSession
+import org.grakovne.lissen.domain.OfflineSessionSyncResult
 import org.grakovne.lissen.domain.PagedItems
 import org.grakovne.lissen.domain.PlaybackProgress
 import org.grakovne.lissen.domain.PlaybackSession
+import org.grakovne.lissen.domain.PlaybackSessionSource
 import org.grakovne.lissen.domain.RecentBook
 import org.grakovne.lissen.domain.UserAccount
 import org.grakovne.lissen.persistence.preferences.LibraryPreferences
+import org.grakovne.lissen.playback.service.calculateChapterIndex
 import timber.log.Timber
 import java.io.File
 import javax.inject.Inject
@@ -36,6 +44,7 @@ class LissenMediaProvider
     private val localCacheRepository: LocalCacheRepository,
     private val cachedCoverProvider: CachedCoverProvider,
     private val cachedBookmarkProvider: CachedBookmarkProvider,
+    private val conditionalCache: ConditionalCache,
   ) {
     suspend fun dropBookmark(bookmark: Bookmark) {
       Timber.d("Dropping bookmark for ${bookmark.libraryItemId} at position=${bookmark.totalPosition.toInt()}s")
@@ -81,70 +90,68 @@ class LissenMediaProvider
           .provideFileUri(libraryItemId, chapterId)
           ?.let { OperationResult.Success(it) }
 
-      return cached ?: when (preferences.isForceCache()) {
-        true -> {
-          OperationResult.Error(OperationError.InternalError)
-        }
-
-        false -> {
-          providePreferredChannel()
-            .provideFileUri(libraryItemId, chapterId)
-            .let { OperationResult.Success(it) }
-        }
-      }
+      return cached
+        ?: cacheOrChannel(
+          local = { OperationResult.Error(OperationError.InternalError) },
+          remote = { OperationResult.Success(providePreferredChannel().provideFileUri(libraryItemId, chapterId)) },
+        )
     }
 
     suspend fun syncProgress(
-      sessionId: String,
+      session: PlaybackSession,
       detailedItem: DetailedItem,
+      chapterIndex: Int,
       progress: PlaybackProgress,
+      timeListened: Double,
     ): OperationResult<Unit> {
       Timber.d(
-        "Syncing progress: bookId=${detailedItem.id}, totalTime=${progress.currentTotalTime.toInt()}s, chapterTime=${progress.currentChapterTime.toInt()}s",
+        "Syncing progress: bookId=${detailedItem.id}, session=${session.sessionSource}, totalTime=${progress.currentTotalTime.toInt()}s, listened=${timeListened.toInt()}s",
       )
 
       localCacheRepository.syncProgress(detailedItem, progress)
 
-      val channelSyncResult =
-        providePreferredChannel()
-          .syncProgress(sessionId, progress)
+      return when (session.sessionSource) {
+        PlaybackSessionSource.REMOTE -> {
+          provideChannelFor(detailedItem.libraryType).syncProgress(session.sessionId, progress, timeListened)
+        }
 
-      return when (preferences.isForceCache()) {
-        true -> OperationResult.Success(Unit)
-        false -> channelSyncResult
+        PlaybackSessionSource.LOCAL -> {
+          localCacheRepository.recordOfflineSession(
+            sessionId = session.sessionId,
+            detailedItem = detailedItem,
+            libraryType = channelProvider.resolveLibraryType(detailedItem.libraryType),
+            chapterIndex = chapterIndex,
+            progress = progress,
+            timeListened = timeListened,
+          )
+          OperationResult.Success(Unit)
+        }
       }
+    }
+
+    suspend fun syncOfflineSessions(
+      sessions: List<OfflineSession>,
+      deviceId: String,
+    ): OperationResult<List<OfflineSessionSyncResult>> {
+      Timber.d("Uploading ${sessions.size} offline session(s)")
+
+      return providePreferredChannel().syncOfflineSessions(sessions, deviceId)
     }
 
     suspend fun fetchBookCover(bookId: String): OperationResult<File> {
       Timber.d("Fetching book cover: bookId=$bookId")
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository.fetchBookCover(bookId)
-        }
-
-        false -> {
-          cachedCoverProvider.provideCover(
-            channel = providePreferredChannel(),
-            itemId = bookId,
-          )
-        }
-      }
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchBookCover(bookId) },
+        remote = { cachedCoverProvider.provideCover(channel = providePreferredChannel(), itemId = bookId) },
+      )
     }
 
     suspend fun fetchAuthorCover(authorId: String): OperationResult<File> {
       Timber.d("Fetching author cover: authorId=$authorId")
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository.fetchAuthorCover(authorId)
-        }
-
-        false -> {
-          cachedCoverProvider.provideAuthorCover(
-            channel = providePreferredChannel(),
-            authorId = authorId,
-          )
-        }
-      }
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchAuthorCover(authorId) },
+        remote = { cachedCoverProvider.provideAuthorCover(channel = providePreferredChannel(), authorId = authorId) },
+      )
     }
 
     suspend fun searchBooks(
@@ -154,74 +161,93 @@ class LissenMediaProvider
     ): OperationResult<List<Book>> {
       Timber.d("Searching books: libraryId=$libraryId, query='$query'")
 
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository.searchBooks(libraryId = libraryId, query = query, limit = limit)
-        }
-
-        false -> {
-          providePreferredChannel()
-            .searchBooks(
-              libraryId = libraryId,
-              query = query,
-              limit = limit,
-            )
-        }
-      }
+      return cacheOrChannel(
+        local = { localCacheRepository.searchBooks(libraryId = libraryId, query = query, limit = limit) },
+        remote = { providePreferredChannel().searchBooks(libraryId = libraryId, query = query, limit = limit) },
+      )
     }
 
     suspend fun fetchBooks(
       libraryId: String,
       pageSize: Int,
       pageNumber: Int,
+      extraFilter: Pair<String, String>? = null,
+      libraryType: LibraryType? = null,
+      ordering: LibraryOrderingConfiguration? = null,
     ): OperationResult<PagedItems<Book>> {
-      Timber.d("Fetching books: libraryId=$libraryId, page=$pageNumber, pageSize=$pageSize")
+      Timber.d("Fetching books: libraryId=$libraryId, libraryType=$libraryType, page=$pageNumber, pageSize=$pageSize")
 
-      return when (preferences.isForceCache()) {
-        true -> localCacheRepository.fetchBooks(libraryId = libraryId, pageSize = pageSize, pageNumber = pageNumber)
-        false -> providePreferredChannel().fetchBooks(libraryId = libraryId, pageSize = pageSize, pageNumber = pageNumber)
-      }
+      return cacheOrChannel(
+        local = {
+          localCacheRepository.fetchBooks(
+            libraryId = libraryId,
+            pageSize = pageSize,
+            pageNumber = pageNumber,
+            extraFilter = extraFilter,
+          )
+        },
+        remote = {
+          val channel = provideChannelFor(libraryType)
+          channel.fetchBooks(
+            libraryId = libraryId,
+            pageSize = pageSize,
+            pageNumber = pageNumber,
+            extraFilter = extraFilter,
+            ordering = ordering,
+          )
+        },
+      )
     }
 
     suspend fun fetchLibrary(
       libraryId: String,
       pageSize: Int,
       pageNumber: Int,
-    ): OperationResult<PagedItems<LibraryEntry>> {
-      Timber.d("Fetching library: libraryId=$libraryId, page=$pageNumber, pageSize=$pageSize")
+    ): OperationResult<PagedItems<LibraryEntry>> = fetchLibrary(libraryId, pageSize, pageNumber, preferences.getLibraryGrouping(libraryId))
 
-      return when (preferences.isForceCache()) {
-        true -> {
+    suspend fun fetchLibrary(
+      libraryId: String,
+      pageSize: Int,
+      pageNumber: Int,
+      grouping: LibraryGrouping,
+      libraryType: LibraryType? = null,
+    ): OperationResult<PagedItems<LibraryEntry>> {
+      Timber.d("Fetching library: libraryId=$libraryId, page=$pageNumber, pageSize=$pageSize, grouping=$grouping")
+
+      return cacheOrChannel(
+        local = {
           localCacheRepository.fetchLibrary(
             libraryId = libraryId,
             pageSize = pageSize,
             pageNumber = pageNumber,
-            libraryGrouping = preferences.getLibraryGrouping(),
+            libraryGrouping = grouping,
           )
-        }
-
-        false -> {
-          providePreferredChannel()
-            .fetchLibrary(
-              libraryId = libraryId,
-              pageSize = pageSize,
-              pageNumber = pageNumber,
-              libraryGrouping = preferences.getLibraryGrouping(),
-            )
-        }
-      }
+        },
+        remote = {
+          provideChannelFor(libraryType).fetchLibrary(
+            libraryId = libraryId,
+            pageSize = pageSize,
+            pageNumber = pageNumber,
+            libraryGrouping = grouping,
+          )
+        },
+      )
     }
 
     suspend fun fetchSeriesItems(
       libraryId: String,
       seriesId: String,
+      libraryType: LibraryType? = null,
+      includeFinished: Boolean = false,
     ): OperationResult<List<Book>> {
-      Timber.d("Fetching series items: libraryId=$libraryId, seriesId=$seriesId")
+      Timber.d("Fetching series items: libraryId=$libraryId, seriesId=$seriesId, includeFinished=$includeFinished")
 
-      return when (preferences.isForceCache()) {
-        true -> localCacheRepository.fetchSeriesItems(libraryId = libraryId, seriesId = seriesId)
-        false -> providePreferredChannel().fetchSeriesItems(libraryId = libraryId, seriesId = seriesId)
-      }
+      return cacheOrChannel(
+        local = {
+          localCacheRepository.fetchSeriesItems(libraryId = libraryId, seriesId = seriesId, includeFinished = includeFinished)
+        },
+        remote = { provideChannelFor(libraryType).fetchSeriesItems(libraryId = libraryId, seriesId = seriesId) },
+      )
     }
 
     suspend fun fetchAuthorBooks(
@@ -230,21 +256,42 @@ class LissenMediaProvider
     ): OperationResult<List<Book>> {
       Timber.d("Fetching author books: libraryId=$libraryId, authorId=$authorId")
 
-      return when (preferences.isForceCache()) {
-        true -> localCacheRepository.fetchAuthorItems(libraryId = libraryId, authorId = authorId)
-        false -> providePreferredChannel().fetchAuthorBooks(libraryId = libraryId, authorId = authorId)
-      }
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchAuthorItems(libraryId = libraryId, authorId = authorId) },
+        remote = { providePreferredChannel().fetchAuthorBooks(libraryId = libraryId, authorId = authorId) },
+      )
+    }
+
+    suspend fun fetchGenreBooks(
+      libraryId: String,
+      genre: String,
+    ): OperationResult<List<Book>> {
+      Timber.d("Fetching genre books: libraryId=$libraryId, genre=$genre")
+
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchGenreItems(libraryId = libraryId, genre = genre) },
+        remote = { providePreferredChannel().fetchGenreBooks(libraryId = libraryId, genre = genre) },
+      )
+    }
+
+    suspend fun fetchNarratorBooks(
+      libraryId: String,
+      narrator: String,
+    ): OperationResult<List<Book>> {
+      Timber.d("Fetching narrator books: libraryId=$libraryId, narrator=$narrator")
+
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchNarratorItems(libraryId = libraryId, narrator = narrator) },
+        remote = { providePreferredChannel().fetchNarratorBooks(libraryId = libraryId, narrator = narrator) },
+      )
     }
 
     suspend fun fetchLibraries(): OperationResult<List<Library>> {
       Timber.d("Fetching libraries: source=${if (preferences.isForceCache()) "cache" else "network"}")
 
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository.fetchLibraries()
-        }
-
-        false -> {
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchLibraries() },
+        remote = {
           providePreferredChannel()
             .fetchLibraries()
             .also {
@@ -253,19 +300,26 @@ class LissenMediaProvider
                 onFailure = {},
               )
             }
-        }
-      }
+        },
+      )
     }
+
+    suspend fun fetchLibrary(libraryId: String): OperationResult<Library> =
+      cacheOrChannel(
+        local = { OperationResult.Error(OperationError.UnsupportedError) },
+        remote = { providePreferredChannel().fetchLibrary(libraryId) },
+      )
 
     suspend fun startPlayback(
       itemId: String,
       chapterId: String,
       supportedMimeTypes: List<String>,
       deviceId: String,
+      libraryType: LibraryType? = null,
     ): OperationResult<PlaybackSession> {
-      Timber.d("Starting playback: itemId=$itemId, chapterId=$chapterId, mimeTypes=$supportedMimeTypes")
+      Timber.d("Starting playback: itemId=$itemId, chapterId=$chapterId, mimeTypes=$supportedMimeTypes, libraryType=$libraryType")
 
-      return providePreferredChannel()
+      return provideChannelFor(libraryType)
         .startPlayback(
           bookId = itemId,
           episodeId = chapterId,
@@ -284,37 +338,86 @@ class LissenMediaProvider
     suspend fun fetchRecentListenedBooks(libraryId: String): OperationResult<List<RecentBook>> {
       Timber.d("Fetching recent books: libraryId=$libraryId")
 
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository.fetchRecentListenedBooks(libraryId)
-        }
-
-        false -> {
+      return cacheOrChannel(
+        local = { localCacheRepository.fetchRecentListenedBooks(libraryId) },
+        remote = {
           providePreferredChannel()
             .fetchRecentListenedBooks(libraryId)
             .map { items -> mergeLocalRecentProgress(libraryId = libraryId, recentBooks = items) }
-        }
-      }
+        },
+      )
     }
 
-    suspend fun fetchBook(bookId: String): OperationResult<DetailedItem> {
-      Timber.d("Fetching book: bookId=$bookId")
+    suspend fun fetchBook(
+      bookId: String,
+      libraryType: LibraryType? = null,
+    ): OperationResult<DetailedItem> {
+      Timber.d("Fetching book: bookId=$bookId, libraryType=$libraryType")
 
-      return when (preferences.isForceCache()) {
-        true -> {
-          localCacheRepository
-            .fetchBook(bookId)
-            ?.let { OperationResult.Success(it) }
-            ?: OperationResult.Error(OperationError.InternalError)
-        }
+      val fetched: OperationResult<DetailedItem> =
+        cacheOrChannel(
+          local = { fetchCachedBook(bookId) ?: OperationResult.Error(OperationError.InternalError) },
+          remote = {
+            provideChannelFor(libraryType)
+              .fetchBook(bookId)
+              .map { ChapterOrdering.canonical(it) }
+              .map { mergeLocalItemProgress(it) }
+              .foldAsync(
+                onSuccess = { OperationResult.Success(it) },
+                onFailure = { error -> fetchCachedBook(bookId) ?: error },
+              )
+          },
+        )
 
-        false -> {
-          providePreferredChannel()
-            .fetchBook(bookId)
-            .map { mergeLocalItemProgress(it) }
-            .map { trimProgress(it) }
-        }
+      return fetched.flatMap { prepareForPlayback(it) }
+    }
+
+    private suspend fun fetchCachedBook(bookId: String): OperationResult<DetailedItem>? =
+      localCacheRepository.fetchBook(bookId)?.let { OperationResult.Success(it) }
+
+    suspend fun withLatestProgress(item: DetailedItem): DetailedItem =
+      ChapterOrdering
+        .canonical(item)
+        .let { mergeLocalItemProgress(it) }
+        .let { prepareForPlayback(it) }
+        .fold(onSuccess = { it }, onFailure = { item })
+
+    private suspend fun prepareForPlayback(canonical: DetailedItem): OperationResult<DetailedItem> =
+      moveToAvailableChapter(applyOrdering(canonical)).map { trimProgress(it) }
+
+    private fun applyOrdering(detailedItem: DetailedItem): DetailedItem {
+      val canonical = ChapterOrdering.canonical(detailedItem)
+      if (detailedItem.libraryType == LibraryType.LIBRARY) return canonical
+
+      val configuration = preferences.getEpisodeOrdering(detailedItem.id) ?: return canonical
+
+      return ChapterOrdering.apply(canonical, configuration)
+    }
+
+    private fun moveToAvailableChapter(detailedItem: DetailedItem): OperationResult<DetailedItem> {
+      if (detailedItem.chapters.isEmpty()) return OperationResult.Success(detailedItem)
+
+      val position = detailedItem.progress?.currentTime ?: 0.0
+      val currentChapter = calculateChapterIndex(detailedItem, position)
+
+      if (detailedItem.chapters.getOrNull(currentChapter)?.available == true) {
+        return OperationResult.Success(detailedItem)
       }
+
+      val fallback =
+        detailedItem.chapters.firstOrNull { it.available }
+          ?: return OperationResult.Error(OperationError.InternalError)
+
+      return OperationResult.Success(
+        detailedItem.copy(
+          progress =
+            MediaProgress(
+              currentTime = fallback.start,
+              isFinished = false,
+              lastUpdate = FALLBACK_PROGRESS_TIMESTAMP,
+            ),
+        ),
+      )
     }
 
     suspend fun authorize(
@@ -346,6 +449,9 @@ class LissenMediaProvider
       account: UserAccount,
     ) {
       Timber.d("Post-login setup for $host")
+
+      localCacheRepository.dropAllOfflineSessions()
+
       provideAuthService()
         .persistCredentials(
           host = host,
@@ -354,6 +460,8 @@ class LissenMediaProvider
           accessToken = account.accessToken,
           refreshToken = account.refreshToken,
         )
+
+      conditionalCache.invalidateAll()
 
       fetchLibraries()
         .fold(
@@ -454,6 +562,15 @@ class LissenMediaProvider
       return detailedItem.copy(progress = updatedProgress)
     }
 
+    private inline fun <T> cacheOrChannel(
+      local: () -> T,
+      remote: () -> T,
+    ): T =
+      when (preferences.isForceCache()) {
+        true -> local()
+        false -> remote()
+      }
+
     fun fetchConnectionHost() = providePreferredChannel().fetchConnectionHost()
 
     suspend fun fetchConnectionInfo() = providePreferredChannel().fetchConnectionInfo()
@@ -461,4 +578,10 @@ class LissenMediaProvider
     fun provideAuthService(): ChannelAuthService = channelProvider.provideChannelAuth()
 
     fun providePreferredChannel(): MediaChannel = channelProvider.provideMediaChannel()
+
+    fun provideChannelFor(libraryType: LibraryType?): MediaChannel = channelProvider.provideMediaChannel(libraryType)
+
+    private companion object {
+      private const val FALLBACK_PROGRESS_TIMESTAMP = 946728000000L
+    }
   }

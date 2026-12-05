@@ -6,6 +6,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -14,20 +15,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -36,6 +42,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
@@ -66,20 +75,33 @@ import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.request.ImageRequest
+import kotlinx.coroutines.launch
 import org.grakovne.lissen.R
+import org.grakovne.lissen.domain.CacheStatus
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DurationTimerOption
+import org.grakovne.lissen.domain.FinishedSuggestionSource
 import org.grakovne.lissen.domain.TimerOption
+import org.grakovne.lissen.domain.downloadableSeries
+import org.grakovne.lissen.playback.autoskip.AutoSkipConfiguration
+import org.grakovne.lissen.playback.service.calculateChapterIndex
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
+import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_WIDTH
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.adaptive.tv.tvWindowHeight
+import org.grakovne.lissen.ui.adaptive.tv.tvWindowWidth
 import org.grakovne.lissen.ui.components.AsyncShimmeringImage
 import org.grakovne.lissen.ui.components.BookCoverKey
 import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
+import org.grakovne.lissen.ui.screens.player.composable.primaryAuthorName
+import org.grakovne.lissen.ui.screens.player.composable.seriesName
+import org.grakovne.lissen.ui.screens.player.isSortable
 import org.grakovne.lissen.viewmodel.CachingModelView
+import org.grakovne.lissen.viewmodel.FinishedSuggestionViewModel
+import org.grakovne.lissen.viewmodel.PlaybackSettingsViewModel
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
 
 /**
  * 10-foot player: cover art on the left, metadata, a d-pad-driven progress bar and a focusable
@@ -95,12 +117,14 @@ fun TvPlayerScreen(
   bookTitle: String,
   bookSubtitle: String?,
   playInstantly: Boolean,
+  chapterId: String? = null,
 ) {
   val context = LocalContext.current
 
   val playerViewModel: PlayerViewModel = hiltViewModel()
-  val settingsViewModel: SettingsViewModel = hiltViewModel()
+  val playbackSettingsViewModel: PlaybackSettingsViewModel = hiltViewModel()
   val cachingModelView: CachingModelView = hiltViewModel()
+  val finishedSuggestionViewModel: FinishedSuggestionViewModel = hiltViewModel()
 
   val playingBook by playerViewModel.book.collectAsState()
   val isPlaying by playerViewModel.isPlaying.collectAsState()
@@ -110,41 +134,62 @@ fun TvPlayerScreen(
   val currentChapterDuration by playerViewModel.currentChapterDuration.collectAsState()
   val playbackSpeed by playerViewModel.playbackSpeed.collectAsState()
   val timerOption by playerViewModel.timerOption.collectAsState()
-  val seekTime by settingsViewModel.seekTime.collectAsState()
+  val seekTime by playbackSettingsViewModel.seekTime.collectAsState()
 
-  var chapterListVisible by remember { mutableStateOf(false) }
+  var panel by remember { mutableStateOf<TvPlayerPanel?>(null) }
+
+  val finishedBook by finishedSuggestionViewModel.finishedBook.collectAsState()
+  val finishedSuggestion by finishedSuggestionViewModel.suggestion.collectAsState()
+  val episodeOrdering by remember(bookId) { playerViewModel.episodeOrdering(bookId) }.collectAsState(initial = null)
+  val autoSkip by remember(bookId) { playerViewModel.autoSkip(bookId) }
+    .collectAsState(initial = AutoSkipConfiguration.disabled)
+
+  LaunchedEffect(finishedBook?.id) {
+    finishedBook?.id?.let(finishedSuggestionViewModel::load)
+  }
+
+  val cacheProgress by remember(bookId) { cachingModelView.getProgress(bookId) }.collectAsState()
+  val hasCachedItems by remember(bookId) { cachingModelView.provideCacheState(bookId) }.collectAsState(initial = false)
+  val totalPosition by playerViewModel.totalPosition.collectAsState()
+  val downloadScope = rememberCoroutineScope()
+
+  val activeSuggestion =
+    finishedBook
+      ?.takeIf { it.id == bookId }
+      ?.let { book -> finishedSuggestion?.let { book to it } }
 
   val lifecycle = LocalLifecycleOwner.current.lifecycle
 
+  val preferredLibraryType by playerViewModel.preferredLibraryType.collectAsState()
+  var firstEntry by rememberSaveable { mutableStateOf(true) }
+
   // Mirrors the phone player's preparation flow.
   LaunchedEffect(Unit) {
-    val needsPreparation =
-      playingItemChanged(bookId, playingBook) ||
-        cachePolicyChanged(cachingModelView, playingBook)
+    val useLocalCache = cachingModelView.localCacheUsing()
 
-    if (needsPreparation) {
-      if (settingsViewModel.hasCredentials().not()) {
-        navController.showLogin()
-        return@LaunchedEffect
-      }
-
-      playerViewModel.clearPrepared()
+    if (playerViewModel.requiresBookPreparation(bookId, useLocalCache) &&
+      playerViewModel.hasCredentials().not()
+    ) {
+      navController.showLogin()
+      return@LaunchedEffect
     }
 
     lifecycle.withResumed {}
 
-    if (needsPreparation) {
-      playerViewModel.preparePlayback(bookId)
-    }
-
-    if (playInstantly) {
-      playerViewModel.prepareAndPlay()
-    }
+    playerViewModel.openBook(
+      bookId = bookId,
+      libraryType = playingBook?.takeIf { it.id == bookId }?.libraryType ?: preferredLibraryType,
+      useLocalCache = useLocalCache,
+      playInstantly = playInstantly && firstEntry,
+      chapterId = chapterId.takeIf { firstEntry },
+    )
+    firstEntry = false
   }
 
-  BackHandler(enabled = chapterListVisible || playInstantly) {
+  BackHandler(enabled = panel != null || activeSuggestion != null || playInstantly) {
     when {
-      chapterListVisible -> chapterListVisible = false
+      activeSuggestion != null -> finishedSuggestionViewModel.dismiss()
+      panel != null -> panel = null
       else -> navController.showLibrary(clearHistory = true)
     }
   }
@@ -152,7 +197,7 @@ fun TvPlayerScreen(
   val playPauseFocusRequester = remember { FocusRequester() }
 
   LaunchedEffect(isPlaybackReady) {
-    if (isPlaybackReady && !chapterListVisible) {
+    if (isPlaybackReady && panel == null) {
       runCatching { playPauseFocusRequester.requestFocus() }
     }
   }
@@ -164,6 +209,7 @@ fun TvPlayerScreen(
     isPlaying = isPlaying,
     overlayTitle = playingBook?.title ?: bookTitle,
     overlayChapter = chapterTitle,
+    overlayBookPosition = bookPositionLabel(totalPosition, chapters.sumOf { it.duration }),
     overlaySubtitle =
       "${currentChapterPosition.toInt().formatTime()} / " +
         currentChapterDuration.toInt().formatTime(),
@@ -178,6 +224,15 @@ fun TvPlayerScreen(
           ),
       horizontalArrangement = Arrangement.spacedBy(TV_SECTION_SPACING),
     ) {
+      // Cover: square, at most the safe height and 60% of the safe width. While a panel is
+      // open and the window is too narrow for cover, controls and panel, the cover gives way.
+      val safeWidth = tvWindowWidth - TV_OVERSCAN_HORIZONTAL * 2
+      val coverSize = min(tvWindowHeight - TV_OVERSCAN_VERTICAL * 2, safeWidth * COVER_MAX_WIDTH_FRACTION)
+      val panelOpen = panel != null || activeSuggestion != null
+      val coverVisible =
+        panelOpen.not() ||
+          coverSize + TV_PANEL_WIDTH + MIN_CONTROLS_WIDTH + TV_SECTION_SPACING * 2 <= safeWidth
+
       val imageRequest =
         remember(bookId) {
           ImageRequest
@@ -186,19 +241,20 @@ fun TvPlayerScreen(
             .build()
         }
 
-      AsyncShimmeringImage(
-        imageRequest = imageRequest,
-        imageLoader = imageLoader,
-        contentDescription = null,
-        contentScale = ContentScale.FillBounds,
-        modifier =
-          Modifier
-            .fillMaxHeight()
-            .aspectRatio(1f, matchHeightConstraintsFirst = true)
-            .clip(RoundedCornerShape(8.dp))
-            .align(Alignment.CenterVertically),
-        error = painterResource(R.drawable.cover_fallback),
-      )
+      if (coverVisible) {
+        AsyncShimmeringImage(
+          imageRequest = imageRequest,
+          imageLoader = imageLoader,
+          contentDescription = null,
+          contentScale = ContentScale.FillBounds,
+          modifier =
+            Modifier
+              .size(coverSize)
+              .clip(RoundedCornerShape(8.dp))
+              .align(Alignment.CenterVertically),
+          error = painterResource(R.drawable.cover_fallback),
+        )
+      }
 
       Column(
         modifier =
@@ -257,7 +313,11 @@ fun TvPlayerScreen(
 
         Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Wraps onto a second line when the controls column is narrow.
+        FlowRow(
+          verticalArrangement = Arrangement.Center,
+          itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
           IconButton(onClick = { playerViewModel.previousTrack() }) {
             Icon(
               imageVector = Icons.Outlined.SkipPrevious,
@@ -345,29 +405,168 @@ fun TvPlayerScreen(
 
           Spacer(modifier = Modifier.width(TV_SECTION_SPACING))
 
-          IconButton(onClick = { chapterListVisible = !chapterListVisible }) {
+          IconButton(onClick = { panel = panel.toggle(TvPlayerPanel.CHAPTERS) }) {
             Icon(
               imageVector = Icons.Outlined.QueueMusic,
               contentDescription = null,
             )
           }
+
+          IconButton(onClick = { panel = panel.toggle(TvPlayerPanel.BOOKMARKS) }) {
+            Icon(
+              imageVector = Icons.Outlined.BookmarkBorder,
+              contentDescription = stringResource(R.string.bookmarks_title),
+            )
+          }
+
+          IconButton(onClick = { panel = panel.toggle(TvPlayerPanel.DOWNLOADS) }) {
+            Icon(
+              imageVector = Icons.Outlined.Download,
+              contentDescription = stringResource(R.string.player_screen_downloads_navigation),
+              tint =
+                when (cacheProgress.status) {
+                  is CacheStatus.Caching -> MaterialTheme.colorScheme.primary
+                  else -> androidx.tv.material3.LocalContentColor.current
+                },
+            )
+          }
+
+          IconButton(onClick = { panel = panel.toggle(TvPlayerPanel.INFO) }) {
+            Icon(
+              imageVector = Icons.Outlined.Info,
+              contentDescription = null,
+            )
+          }
+
+          IconButton(onClick = { panel = panel.toggle(TvPlayerPanel.OPTIONS) }) {
+            Icon(
+              imageVector = Icons.Outlined.Tune,
+              contentDescription = stringResource(R.string.player_settings_auto_skip),
+            )
+          }
         }
       }
 
-      if (chapterListVisible) {
-        TvChapterList(
-          playingBook = playingBook,
-          currentChapterIndex = currentChapterIndex,
-          onChapterSelected = {
-            playerViewModel.setChapter(it)
-            chapterListVisible = false
-          },
-          playerViewModel = playerViewModel,
-        )
+      when {
+        activeSuggestion != null -> {
+          val (book, suggestion) = activeSuggestion
+
+          TvFinishedSuggestionPanel(
+            book = book,
+            suggestion = suggestion,
+            imageLoader = imageLoader,
+            onCandidateClick = { candidate ->
+              finishedSuggestionViewModel.dismiss()
+              navController.showPlayer(candidate.id, candidate.title, candidate.subtitle, startInstantly = true)
+            },
+            onSeeAll = {
+              finishedSuggestionViewModel.dismiss()
+              when (suggestion.source) {
+                FinishedSuggestionSource.SERIES -> navController.showLinkedSearch(book.seriesName())
+                FinishedSuggestionSource.AUTHOR -> navController.showLinkedSearch(book.primaryAuthorName())
+                FinishedSuggestionSource.LIBRARY -> navController.showLibrary()
+              }
+            },
+            onDismiss = finishedSuggestionViewModel::dismiss,
+          )
+        }
+
+        panel == TvPlayerPanel.CHAPTERS -> {
+          TvChapterList(
+            playingBook = playingBook,
+            currentChapterIndex = currentChapterIndex,
+            onChapterSelected = {
+              playerViewModel.setChapter(it)
+              panel = null
+            },
+            playerViewModel = playerViewModel,
+          )
+        }
+
+        panel == TvPlayerPanel.BOOKMARKS -> {
+          TvBookmarksPanel(playerViewModel = playerViewModel)
+        }
+
+        panel == TvPlayerPanel.DOWNLOADS -> {
+          val book = playingBook
+          val libraryType = book?.libraryType ?: preferredLibraryType
+          val remaining =
+            book
+              ?.let { (it.chapters.size - calculateChapterIndex(it, totalPosition)).coerceAtLeast(1) }
+              ?: 1
+
+          TvDownloadsPanel(
+            libraryType = libraryType,
+            isForceCache = cachingModelView.localCacheUsing(),
+            hasCachedItems = hasCachedItems,
+            cachingInProgress = cacheProgress.status is CacheStatus.Caching,
+            initialNextCount = cachingModelView.getDownloadChaptersCount(),
+            maxNextCount = remaining,
+            onNextCountChanged = { cachingModelView.saveDownloadChaptersCount(it) },
+            seriesAvailable = book?.downloadableSeries() != null,
+            onDownload = { option ->
+              book?.let { cachingModelView.cache(mediaItem = it, currentPosition = totalPosition, option = option) }
+              panel = null
+            },
+            onDownloadSeries = {
+              book?.let { cachingModelView.cacheSeries(it) }
+              panel = null
+            },
+            onStop = {
+              book?.let { cachingModelView.stopCaching(it) }
+              panel = null
+            },
+            onDrop = {
+              panel = null
+              book?.let {
+                downloadScope.launch {
+                  cachingModelView.dropCache(it.id)
+
+                  // Same as the phone: the dropped item can no longer play from the cache.
+                  playerViewModel.clearPlayingBook()
+                  navController.showLibrary(true)
+                }
+              }
+            },
+          )
+        }
+
+        panel == TvPlayerPanel.INFO -> {
+          TvItemInfoPanel(
+            book = playingBook,
+            libraryType = playingBook?.libraryType ?: preferredLibraryType,
+            totalPosition = totalPosition,
+            onLinkedSearch = {
+              panel = null
+              navController.showLinkedSearch(it)
+            },
+          )
+        }
+
+        panel == TvPlayerPanel.OPTIONS -> {
+          TvPlayerOptionsPanel(
+            ordering = episodeOrdering,
+            orderingVisible = isSortable(playingBook, preferredLibraryType),
+            orderingEnabled = remember(isPlaybackReady, playingBook, bookId) { playerViewModel.canReorderPlayingItem(bookId) },
+            onOrderingChanged = { playerViewModel.setEpisodeOrdering(bookId, it) },
+            autoSkip = autoSkip,
+            onAutoSkipChanged = { playerViewModel.setAutoSkip(bookId, it) },
+            onOpenSettings = {
+              panel = null
+              navController.showSettings()
+            },
+          )
+        }
       }
     }
   }
 }
+
+private fun TvPlayerPanel?.toggle(target: TvPlayerPanel): TvPlayerPanel? =
+  when (this) {
+    target -> null
+    else -> target
+  }
 
 /**
  * Focusable progress bar: while focused, d-pad left/right seeks back/forward with the seek
@@ -454,7 +653,7 @@ private fun TvChapterList(
     state = listState,
     modifier =
       Modifier
-        .width(320.dp)
+        .width(TV_PANEL_WIDTH)
         .fillMaxHeight(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
@@ -521,12 +720,18 @@ private fun nextTimerOption(current: TimerOption?): TimerOption? =
 private const val TIMER_STEP_MINUTES = 15
 private const val TIMER_MAX_MINUTES = 60
 
-private fun playingItemChanged(
-  item: String,
-  playingBook: DetailedItem?,
-) = item != playingBook?.id
+// "3:12:05 / 10:41:00 · 30%": the position in the whole book, for the dim overlay.
+private fun bookPositionLabel(
+  position: Double,
+  duration: Double,
+): String? {
+  if (duration <= 0.0) return null
 
-private fun cachePolicyChanged(
-  cachingModelView: CachingModelView,
-  playingBook: DetailedItem?,
-) = cachingModelView.localCacheUsing() != playingBook?.localProvided
+  val percent = (position / duration * 100).toInt().coerceIn(0, 100)
+  return "${position.toInt().formatTime()} / ${duration.toInt().formatTime()} · $percent%"
+}
+
+private const val COVER_MAX_WIDTH_FRACTION = 0.6f
+
+// The narrowest the title, seek bar and buttons may get before the cover is hidden.
+private val MIN_CONTROLS_WIDTH = 360.dp

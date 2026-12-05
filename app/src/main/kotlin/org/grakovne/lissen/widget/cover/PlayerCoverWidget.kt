@@ -40,7 +40,7 @@ import org.grakovne.lissen.ui.theme.WidgetBackgroundDark
 import org.grakovne.lissen.ui.theme.WidgetBackgroundLight
 import org.grakovne.lissen.widget.bitmapFromFile
 import org.grakovne.lissen.widget.bitmapFromResource
-import org.grakovne.lissen.widget.safelyRun
+import org.grakovne.lissen.widget.safelyTogglePlayback
 import org.grakovne.lissen.widget.state.PlayerStateWidget
 import timber.log.Timber
 import java.io.File
@@ -136,7 +136,10 @@ class PlayerCoverWidget : GlanceAppWidget() {
               true -> ImageProvider(media3_icon_pause)
               false -> ImageProvider(media3_icon_play)
             },
-          contentDescription = null,
+          contentDescription =
+            context.getString(
+              if (isPlayingNow) org.grakovne.lissen.R.string.a11y_pause else org.grakovne.lissen.R.string.a11y_play,
+            ),
           modifier =
             GlanceModifier
               .size(playIconSize)
@@ -166,7 +169,7 @@ class PlayerCoverTogglePlaybackAction : ActionCallback {
   ) {
     val playingItemId = parameters[PlayerCoverWidget.bookIdActionKey] ?: return
 
-    safelyRun(playingItemId = playingItemId, context = context) { it.togglePlayPause() }
+    safelyTogglePlayback(playingItemId = playingItemId, context = context)
   }
 }
 

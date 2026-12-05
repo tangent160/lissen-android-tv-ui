@@ -1,5 +1,6 @@
 package org.grakovne.lissen.channel.audiobookshelf.library.converter
 
+import org.grakovne.lissen.channel.audiobookshelf.common.model.MediaProgressResponse
 import org.grakovne.lissen.channel.audiobookshelf.library.model.AudioFileMetadata
 import org.grakovne.lissen.channel.audiobookshelf.library.model.AudioFileTag
 import org.grakovne.lissen.channel.audiobookshelf.library.model.BookAudioFileResponse
@@ -9,6 +10,7 @@ import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryAuthorRes
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryChapterResponse
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryMetadataResponse
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibrarySeriesResponse
+import org.grakovne.lissen.domain.LibraryType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -24,6 +26,7 @@ class BookResponseConverterTest {
     title: String = "My Book",
     authors: List<LibraryAuthorResponse>? = null,
     narrators: List<String>? = null,
+    genres: List<String>? = null,
     series: List<LibrarySeriesResponse>? = null,
     chapters: List<LibraryChapterResponse>? = null,
     audioFiles: List<BookAudioFileResponse>? = null,
@@ -41,6 +44,7 @@ class BookResponseConverterTest {
             subtitle = null,
             authors = authors,
             narrators = narrators,
+            genres = genres,
             series = series,
             description = null,
             publisher = null,
@@ -78,6 +82,7 @@ class BookResponseConverterTest {
     assertEquals("book-1", item.id)
     assertEquals("My Book", item.title)
     assertEquals("lib-1", item.libraryId)
+    assertEquals(LibraryType.LIBRARY, item.libraryType)
     assertEquals(1000L, item.createdAt)
     assertEquals(2000L, item.updatedAt)
   }
@@ -174,6 +179,62 @@ class BookResponseConverterTest {
         )
       assertEquals("chapter-01", item.chapters[0].title)
     }
+
+    @Test
+    fun `last chapter extends to the audio end when the files outlast the chapters`() {
+      val item =
+        converter.apply(
+          bookResponse(
+            chapters = listOf(chapter("c1", 0.0, 40.0), chapter("c2", 40.0, 90.0)),
+            audioFiles = listOf(audioFile(0, 100.0)),
+          ),
+        )
+      assertEquals(2, item.chapters.size)
+      assertEquals(40.0, item.chapters[0].end, 0.001)
+      assertEquals(40.0, item.chapters[0].duration, 0.001)
+      assertEquals(40.0, item.chapters[1].start, 0.001)
+      assertEquals(100.0, item.chapters[1].end, 0.001)
+      assertEquals(60.0, item.chapters[1].duration, 0.001)
+    }
+
+    @Test
+    fun `extension covers the sum of multiple files`() {
+      val item =
+        converter.apply(
+          bookResponse(
+            chapters = listOf(chapter("c1", 0.0, 90.0)),
+            audioFiles = listOf(audioFile(0, 50.0), audioFile(1, 50.0)),
+          ),
+        )
+      assertEquals(100.0, item.chapters[0].end, 0.001)
+      assertEquals(100.0, item.chapters[0].duration, 0.001)
+    }
+
+    @Test
+    fun `chapters reaching the audio end are left alone`() {
+      val item =
+        converter.apply(
+          bookResponse(
+            chapters = listOf(chapter("c1", 0.0, 100.0)),
+            audioFiles = listOf(audioFile(0, 100.0)),
+          ),
+        )
+      assertEquals(100.0, item.chapters[0].end, 0.001)
+      assertEquals(100.0, item.chapters[0].duration, 0.001)
+    }
+
+    @Test
+    fun `chapters outlasting the audio are not shrunk`() {
+      val item =
+        converter.apply(
+          bookResponse(
+            chapters = listOf(chapter("c1", 0.0, 120.0)),
+            audioFiles = listOf(audioFile(0, 100.0)),
+          ),
+        )
+      assertEquals(120.0, item.chapters[0].end, 0.001)
+      assertEquals(120.0, item.chapters[0].duration, 0.001)
+    }
   }
 
   @Nested
@@ -203,6 +264,12 @@ class BookResponseConverterTest {
     fun `multiple narrators joined with comma`() {
       val item = converter.apply(bookResponse(narrators = listOf("Narrator 1", "Narrator 2")))
       assertEquals("Narrator 1, Narrator 2", item.narrator)
+    }
+
+    @Test
+    fun `genres are kept as a list and default to empty`() {
+      assertEquals(listOf("Fantasy", "History"), converter.apply(bookResponse(genres = listOf("Fantasy", "History"))).genres)
+      assertEquals(emptyList<String>(), converter.apply(bookResponse(genres = null)).genres)
     }
 
     @Test
@@ -245,7 +312,7 @@ class BookResponseConverterTest {
     @Test
     fun `progress response is mapped correctly`() {
       val progressResponse =
-        org.grakovne.lissen.channel.audiobookshelf.common.model.MediaProgressResponse(
+        MediaProgressResponse(
           libraryItemId = "book-1",
           episodeId = null,
           currentTime = 123.0,

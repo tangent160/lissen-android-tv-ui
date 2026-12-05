@@ -1,40 +1,35 @@
 package org.grakovne.lissen.playback
 
-import android.content.ComponentName
-import android.content.Context
-import android.os.Handler
-import android.os.Looper
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
-import com.google.common.util.concurrent.FutureCallback
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.MoreExecutors
-import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.grakovne.lissen.common.buildBookmarkTitle
+import org.grakovne.lissen.common.EpisodeOrderingConfiguration
 import org.grakovne.lissen.content.LissenMediaProvider
+import org.grakovne.lissen.content.ordering.ReorderPlanner
 import org.grakovne.lissen.domain.Bookmark
 import org.grakovne.lissen.domain.CurrentEpisodeTimerOption
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DetailedItem.Companion.same
 import org.grakovne.lissen.domain.DurationTimerOption
+import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.MediaProgress
 import org.grakovne.lissen.domain.TimerOption
 import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
+import org.grakovne.lissen.playback.autoskip.AutoSkipPreferences
+import org.grakovne.lissen.playback.autoskip.PlaybackSteps
 import org.grakovne.lissen.playback.service.DefaultTimerActivator
-import org.grakovne.lissen.playback.service.PlaybackService
-import org.grakovne.lissen.playback.service.calculateChapterIndex
-import org.grakovne.lissen.playback.service.calculateChapterIndexAndPosition
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,21 +39,16 @@ import javax.inject.Singleton
 class MediaRepository
   @Inject
   constructor(
-    @param:ApplicationContext private val context: Context,
     private val preferences: PlaybackPreferences,
+    private val autoSkipPreferences: AutoSkipPreferences,
     private val mediaChannel: LissenMediaProvider,
     private val eventBus: PlaybackEventBus,
     private val defaultTimerActivator: DefaultTimerActivator,
+    private val player: PlayerConnection,
+    private val mainThread: MainThread,
+    private val steps: PlaybackSteps,
   ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private lateinit var mediaController: MediaController
-    private val deferredControllerActions = DeferredActions()
-
-    private val token =
-      SessionToken(
-        context,
-        ComponentName(context, PlaybackService::class.java),
-      )
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -69,7 +59,7 @@ class MediaRepository
     private val _timerRemaining = MutableStateFlow<Long?>(null)
     val timerRemaining: StateFlow<Long?> = _timerRemaining.asStateFlow()
 
-    private val _playAfterPrepare = MutableStateFlow(false)
+    private var playWhenReady = false
     private val _isPlaybackReady = MutableStateFlow(false)
     val isPlaybackReady: StateFlow<Boolean> = _isPlaybackReady.asStateFlow()
 
@@ -78,6 +68,17 @@ class MediaRepository
 
     private val _playingBook = MutableStateFlow<DetailedItem?>(null)
     val playingBook: StateFlow<DetailedItem?> = _playingBook.asStateFlow()
+
+    private val _finishedBook = MutableStateFlow<DetailedItem?>(null)
+    val finishedBook: StateFlow<DetailedItem?> = _finishedBook.asStateFlow()
+
+    private val _playbackResumptions = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+
+    /**
+     * One value per finished session playback resumption: true when it produced a queue to play,
+     * false when it failed. A failed resumption plays nothing and raises no player error.
+     */
+    val playbackResumptions: SharedFlow<Boolean> = _playbackResumptions.asSharedFlow()
 
     private val _mediaPreparingError = MutableStateFlow(false)
     val mediaPreparingError: StateFlow<Boolean> = _mediaPreparingError.asStateFlow()
@@ -94,115 +95,114 @@ class MediaRepository
     private val _currentChapterDuration = MutableStateFlow(0.0)
     val currentChapterDuration: StateFlow<Double> = _currentChapterDuration.asStateFlow()
 
-    private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
-    val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
+    @VisibleForTesting
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val playingBookmarks by lazy { PlayingBookmarks(mediaChannel, playingBook, scope, ioDispatcher) }
+    val bookmarks: StateFlow<List<Bookmark>> get() = playingBookmarks.bookmarks
+
+    @Volatile
+    private var queueRebuildInFlight = false
+
+    @Volatile
+    private var queueBuildingItemId: String? = null
 
     private val progressPoller =
       ProgressPoller(
         intervalMs = PROGRESS_UPDATE_INTERVAL_MS,
-        schedule = { runnable, delay -> handler.postDelayed(runnable, delay) },
-        cancel = { runnable -> handler.removeCallbacks(runnable) },
-        onTick = { _playingBook.value?.let { updateProgress(it) } },
+        schedule = mainThread::postDelayed,
+        cancel = mainThread::cancel,
+        onTick = { updateProgressWhenReady() },
       )
 
-    init {
-      val controllerBuilder = MediaController.Builder(context, token)
-      val futureController = controllerBuilder.buildAsync()
+    private val playerListener =
+      object : PlayerConnection.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+          _isPlaying.value = isPlaying
 
-      Futures.addCallback(
-        futureController,
-        object : FutureCallback<MediaController> {
-          override fun onSuccess(controller: MediaController) {
-            mediaController = controller
-
-            scope.launch {
-              eventBus.events.collect { event ->
-                when (event) {
-                  is PlaybackEvent.PlaybackReady -> {
-                    val book = preferences.getPlayingItem()
-                    book?.let {
-                      updateProgress(book)
-
-                      if (mediaController.isPlaying) {
-                        progressPoller.start()
-                      }
-
-                      _isPlaybackReady.value = true
-
-                      if (_playAfterPrepare.value) {
-                        _playAfterPrepare.value = false
-                        play()
-                      }
-                    }
-                  }
-
-                  is PlaybackEvent.TimerExpired -> {
-                    defaultTimerActivator.onTimerExpired()
-                    _timerOption.value = null
-                    pause()
-                  }
-
-                  is PlaybackEvent.TimerTick -> {
-                    _timerRemaining.value = event.remainingSeconds
-                  }
-                }
-              }
+          when (isPlaying) {
+            true -> {
+              progressPoller.start()
+              defaultTimerActivator.onPlaybackStarted { updateTimer(it) }
             }
 
-            mediaController.addListener(
-              object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                  _isPlaying.value = isPlaying
-
-                  when {
-                    isPlaying -> {
-                      progressPoller.start()
-                      defaultTimerActivator.onPlaybackStarted { updateTimer(it) }
-                    }
-
-                    else -> {
-                      progressPoller.stop()
-                      _playingBook.value?.let { updateProgress(it) }
-                    }
-                  }
-                }
-
-                override fun onPositionDiscontinuity(
-                  oldPosition: Player.PositionInfo,
-                  newPosition: Player.PositionInfo,
-                  reason: Int,
-                ) {
-                  _playingBook.value?.let { updateProgress(it) }
-                }
-
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                  if (playbackState == Player.STATE_ENDED) {
-                    mediaController.seekTo(0, 0)
-                    mediaController.pause()
-                  }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                  Timber.e(error, "Playback error: ${error.errorCodeName}")
-                  progressPoller.stop()
-                  _isPlaying.value = false
-                  _playAfterPrepare.value = false
-                  _mediaPreparingError.value = true
-                }
-              },
-            )
-
-            deferredControllerActions.drain()
+            false -> {
+              progressPoller.stop()
+              updateProgressWhenReady()
+            }
           }
+        }
 
-          override fun onFailure(t: Throwable) {
-            Timber.e("Unable to add callback to player")
-          }
-        },
-        MoreExecutors.directExecutor(),
-      )
+        override fun onPositionDiscontinuity(byPlayback: Boolean) {
+          if (queueRebuildInFlight) return
+
+          updateProgressWhenReady()
+
+          if (byPlayback.not()) adjustTimer(totalPosition.value)
+        }
+
+        override fun onEnded() {
+          _finishedBook.value = _playingBook.value
+          player.seekTo(0, 0)
+          player.pause()
+        }
+
+        override fun onError(error: PlaybackException) {
+          Timber.e(error, "Playback error: ${error.errorCodeName}")
+          queueRebuildInFlight = false
+          progressPoller.stop()
+          _isPlaying.value = false
+          playWhenReady = false
+          queueBuildingItemId = null
+          _mediaPreparingError.value = true
+        }
+      }
+
+    init {
+      player.connect(playerListener) {
+        scope.launch { eventBus.events.collect(::onPlaybackEvent) }
+      }
+    }
+
+    private fun onPlaybackEvent(event: PlaybackEvent) {
+      when (event) {
+        is PlaybackEvent.PlaybackReady -> {
+          onPlaybackReady(event.bookId)
+        }
+
+        is PlaybackEvent.TimerExpired -> {
+          defaultTimerActivator.onTimerExpired()
+          _timerOption.value = null
+          pause()
+        }
+
+        is PlaybackEvent.TimerCancelled -> {}
+
+        is PlaybackEvent.TimerTick -> {
+          _timerRemaining.value = event.remainingSeconds
+        }
+      }
+    }
+
+    private fun onPlaybackReady(bookId: String) {
+      if (queueBuildingItemId == bookId) queueBuildingItemId = null
+      val book = _playingBook.value?.takeIf { it.id == bookId } ?: return
+
+      val rebuilt = queueRebuildInFlight
+      queueRebuildInFlight = false
+
+      if (rebuilt.not()) updateProgress(book)
+      completePlaybackPreparation()
+    }
+
+    private fun completePlaybackPreparation() {
+      if (player.isPlaying) progressPoller.start()
+
+      _isPlaybackReady.value = true
+
+      val shouldPlay = playWhenReady
+      playWhenReady = false
+      if (shouldPlay) play()
     }
 
     fun updateTimer(
@@ -218,20 +218,16 @@ class MediaRepository
         }
 
         is CurrentEpisodeTimerOption -> {
-          val playingBook = playingBook.value ?: return
-          val currentPosition = position ?: totalPosition.value
+          val book = playingBook.value ?: return
+          val delay =
+            PlaybackGeometry.remainingInChapter(
+              book = book,
+              totalPosition = position ?: totalPosition.value,
+              speed = preferences.getPlaybackSpeed(),
+              autoSkip = autoSkipPreferences.get(book.id),
+            ) ?: return
 
-          val (chapterIndex, chapterPosition) = calculateChapterIndexAndPosition(playingBook, currentPosition)
-          val chapterDuration =
-            chapterIndex
-              .takeIf { it in playingBook.chapters.indices }
-              ?.let { playingBook.chapters[it].duration }
-              ?: return
-
-          scheduleServiceTimer(
-            delay = (chapterDuration - chapterPosition) / preferences.getPlaybackSpeed(),
-            option = timerOption,
-          )
+          scheduleServiceTimer(delay, timerOption)
         }
 
         null -> {
@@ -245,38 +241,35 @@ class MediaRepository
     }
 
     fun forward() {
-      seekTo(totalPosition.value + getSeekTime(preferences.getSeekTime().forward))
+      seekTo(totalPosition.value + getSeekTime(preferences.getSeekTime().forward), step = true)
     }
 
     fun setChapter(index: Int) {
       val book = playingBook.value ?: return
-      try {
-        val chapterStartsAt =
-          book
-            .chapters[index]
-            .start
+      val chapter = book.chapters.getOrNull(index)
 
-        seekTo(chapterStartsAt)
-      } catch (ex: Exception) {
-        Timber.w("Unable to set chapter index=$index for ${book.id} due to: ${ex.message}")
-        return
+      when (chapter) {
+        null -> Timber.w("Unable to set chapter index=$index for ${book.id}: no such chapter")
+        else -> seekTo(chapter.start)
       }
     }
 
     fun clearPlayingBook() {
-      Timber.d("Clearing playing book: ${_playingBook.value?.id}")
+      val bookId = _playingBook.value?.id
+      Timber.d("Clearing playing book: $bookId")
 
+      clearPreparedItem()
       progressPoller.stop()
-
-      if (::mediaController.isInitialized) {
-        mediaController.stop()
-        mediaController.clearMediaItems()
-      }
+      player.clear()
 
       _isPlaying.value = false
-      _isPlaybackReady.value = false
       _playingBook.value = null
-      preferences.clearPlayingItem()
+      _finishedBook.value = null
+      preferences.clearPlayingItem(bookId)
+    }
+
+    fun clearFinishedBook() {
+      _finishedBook.value = null
     }
 
     fun setTotalPosition(totalPosition: Double) {
@@ -285,36 +278,23 @@ class MediaRepository
 
     fun setChapterPosition(chapterPosition: Double) {
       val book = playingBook.value ?: return
-      val overallPosition = totalPosition.value
 
-      val currentIndex = calculateChapterIndex(book, overallPosition)
-
-      if (currentIndex < 0) {
-        return
-      }
-
-      try {
-        val absolutePosition =
-          currentIndex
-            .let { chapterIndex -> book.chapters[chapterIndex].start }
-            .let { it + chapterPosition }
-
-        seekTo(absolutePosition)
-      } catch (ex: Exception) {
-        Timber.w("Unable to set chapter position=${chapterPosition.toInt()}s for ${book.id} due to: ${ex.message}")
-        return
-      }
+      PlaybackGeometry
+        .absolutePosition(book, totalPosition.value, chapterPosition)
+        ?.let { seekTo(it) }
+        ?: Timber.w("Unable to set chapter position=${chapterPosition.toInt()}s for ${book.id}: no current chapter")
     }
 
     fun prepareAndPlay(book: DetailedItem) {
       Timber.d("prepareAndPlay: bookId=${book.id}, alreadyReady=${isPlaybackReady.value}")
+
       when (isPlaybackReady.value) {
         true -> {
           play()
         }
 
-        else -> {
-          _playAfterPrepare.value = true
+        false -> {
+          playWhenReady = true
           startPreparingPlayback(book)
         }
       }
@@ -328,65 +308,178 @@ class MediaRepository
 
       when (isPlaying.value) {
         true -> pause()
-        else -> play()
+        false -> play()
       }
+    }
+
+    /**
+     * Sends a play request to the session even when no book is loaded here. On an empty player the
+     * session resumes the last played book itself (MediaLibrarySessionCallback.onPlaybackResumption),
+     * the same way it does for a headset or Bluetooth play button.
+     */
+    fun requestSessionPlayback() = play()
+
+    /** Called by the session when a playback resumption has produced a queue or failed. */
+    fun onPlaybackResumptionFinished(succeeded: Boolean) {
+      _playbackResumptions.tryEmit(succeeded)
     }
 
     fun setPlaybackSpeed(factor: Float) {
       Timber.d("Setting playback speed to $factor")
-      val speed =
-        when {
-          factor < 0.5f -> 0.5f
-          factor > 3f -> 3f
-          else -> factor
-        }
+      val speed = PlaybackGeometry.clampPlaybackSpeed(factor)
 
-      if (::mediaController.isInitialized) {
-        mediaController.setPlaybackSpeed(speed)
-      }
-
+      player.setPlaybackSpeed(speed)
       _playbackSpeed.value = speed
       preferences.savePlaybackSpeed(speed)
 
       adjustTimer(totalPosition.value)
     }
 
-    suspend fun preparePlayback(bookId: String) {
-      coroutineScope {
-        withContext(Dispatchers.IO) {
-          mediaChannel
-            .fetchBook(bookId)
-            .foldAsync(
-              onSuccess = { startPreparingPlayback(it) },
-              onFailure = { _mediaPreparingError.value = true },
-            )
-        }
+    suspend fun preparePlayback(
+      bookId: String,
+      libraryType: LibraryType? = null,
+      chapterId: String? = null,
+    ): Boolean {
+      val result = withContext(ioDispatcher) { mediaChannel.fetchBook(bookId, libraryType) }
+
+      return withContext(Dispatchers.Main.immediate) {
+        result.fold(
+          onSuccess = {
+            startPreparingPlayback(chapterId?.let { id -> it.openedAt(id) } ?: it)
+            playingBookmarks.refreshFromServerAsync()
+            true
+          },
+          onFailure = {
+            _mediaPreparingError.value = true
+            false
+          },
+        )
       }
+    }
+
+    private fun DetailedItem.openedAt(chapterId: String): DetailedItem {
+      val chapter = chapters.firstOrNull { it.id == chapterId } ?: return this
+
+      return copy(
+        progress =
+          MediaProgress(
+            currentTime = chapter.start,
+            isFinished = false,
+            lastUpdate = progress?.lastUpdate ?: 0L,
+          ),
+      )
+    }
+
+    fun canReorderPlayingItem(itemId: String): Boolean =
+      ReorderPlanner.canReorder(
+        book = playingBook.value,
+        itemId = itemId,
+        playbackReady = isPlaybackReady.value,
+      )
+
+    fun reorderPlayingItem(
+      itemId: String,
+      configuration: EpisodeOrderingConfiguration?,
+    ): Boolean {
+      val book = playingBook.value ?: return false
+
+      if (canReorderPlayingItem(itemId).not()) {
+        Timber.w("Ignoring reorder of ${book.id}: not reorderable right now (ready=${isPlaybackReady.value})")
+        return false
+      }
+
+      val wasPlaying = isPlaying.value
+      val plan =
+        ReorderPlanner.plan(
+          book = book,
+          configuration = configuration,
+          totalPosition = totalPosition.value,
+          now = System.currentTimeMillis(),
+        ) ?: return true
+
+      Timber.d("Reordering playing item ${book.id} to $configuration at ${plan.item.progress?.currentTime} (wasPlaying=$wasPlaying)")
+
+      pause()
+      _mediaPreparingError.value = false
+      _isPlaybackReady.value = false
+
+      playWhenReady = wasPlaying
+      startPreparingPlayback(plan.item)
+      playingBookmarks.followReorder(from = book, to = plan.item)
+
+      queueRebuildInFlight = true
+
+      plan.item.progress?.let { _totalPosition.value = it.currentTime }
+      updateCurrentTrackData()
+
+      return true
     }
 
     fun nextTrack() {
       val book = playingBook.value ?: return
-      val overallPosition = totalPosition.value
-      val currentIndex = calculateChapterIndex(book, overallPosition)
-      Timber.d("Next track: bookId=${book.id}, currentChapter=$currentIndex -> ${currentIndex + 1}")
+      val next = PlaybackGeometry.nextChapter(book, totalPosition.value)
+      Timber.d("Next track: bookId=${book.id}, currentChapter=${next - 1} -> $next")
 
-      val nextChapterIndex = currentIndex + 1
-      setChapter(nextChapterIndex)
+      setChapter(next)
     }
 
     fun previousTrack(rewindRequired: Boolean = true) {
       val book = playingBook.value ?: return
-      val overallPosition = totalPosition.value
+      val position = totalPosition.value
+      Timber.d("Previous track: bookId=${book.id}, position=${position.toInt()}s, rewind=$rewindRequired")
 
-      val (currentIndex, chapterPosition) = calculateChapterIndexAndPosition(book, overallPosition)
-      Timber.d("Previous track: bookId=${book.id}, currentChapter=$currentIndex, chapterPosition=${chapterPosition.toInt()}s")
+      PlaybackGeometry.previousChapter(book, position, rewindRequired)?.let { setChapter(it) }
+    }
 
-      val currentIndexReplay = (chapterPosition > CURRENT_TRACK_REPLAY_THRESHOLD || currentIndex == 0)
-
-      when {
-        currentIndexReplay && rewindRequired -> setChapter(currentIndex)
-        currentIndex > 0 -> setChapter(currentIndex - 1)
+    fun clearPreparedItem() {
+      if (timerOption.value != null) {
+        _timerOption.value = null
+        cancelServiceTimer()
       }
+
+      defaultTimerActivator.onNewBookPrepared()
+      _mediaPreparingError.value = false
+      playWhenReady = false
+      _isPlaybackReady.value = false
+      queueRebuildInFlight = false
+    }
+
+    fun registerPlayingBook(book: DetailedItem) {
+      val current = _playingBook.value
+      val sameBook = current?.same(book) ?: false
+
+      if (sameBook.not() && queueRebuildInFlight && current?.id == book.id) {
+        Timber.w("Ignoring registration of ${book.id} in another order: a rebuild is in flight")
+        return
+      }
+
+      if (sameBook.not()) {
+        Timber.d("Registering playing book prepared via media session: ${book.id}")
+
+        _totalPosition.value = book.progress?.currentTime ?: 0.0
+        _playingBook.value = book
+
+        queueRebuildInFlight = false
+        queueBuildingItemId = null
+        _isPlaybackReady.value = true
+        playingBookmarks.refreshFromServerAsync()
+      }
+    }
+
+    suspend fun createBookmark(title: String? = null): Bookmark? =
+      withContext(Dispatchers.Main.immediate) {
+        val book = _playingBook.value ?: return@withContext null
+        playingBookmarks.create(book, _totalPosition.value, title)
+      }
+
+    suspend fun dropBookmark(bookmark: Bookmark) = playingBookmarks.drop(bookmark)
+
+    suspend fun updateBookmarks() = playingBookmarks.refreshFromServer()
+
+    @VisibleForTesting
+    fun release() {
+      progressPoller.stop()
+      player.release()
     }
 
     private fun scheduleServiceTimer(
@@ -400,218 +493,104 @@ class MediaRepository
       eventBus.send(PlaybackCommand.CancelTimer)
     }
 
-    fun clearPreparedItem() {
-      if (timerOption.value != null) {
-        _timerOption.value = null
-        cancelServiceTimer()
-      }
-
-      defaultTimerActivator.onNewBookPrepared()
-      _mediaPreparingError.value = false
-      _playAfterPrepare.value = false
-      _isPlaybackReady.value = false
-    }
-
-    fun registerPlayingBook(book: DetailedItem) {
-      val sameBook = _playingBook.value?.same(book) ?: false
-
-      if (sameBook.not()) {
-        Timber.d("Registering playing book prepared via media session: ${book.id}")
-
-        _totalPosition.value = book.progress?.currentTime ?: 0.0
-        _playingBook.value = book
-        _isPlaybackReady.value = true
-      }
-    }
-
     private fun startPreparingPlayback(book: DetailedItem) {
+      _finishedBook.value = null
+
       val sameBook = _playingBook.value?.same(book) ?: false
+      queueRebuildInFlight = false
 
-      if (sameBook.not()) {
-        _totalPosition.value = 0.0
-        _isPlaying.value = false
+      when (sameBook) {
+        true -> {
+          if (queueBuildingItemId != book.id) completePlaybackPreparation()
+        }
 
-        _playingBook.value = book
-        preferences.savePlayingItem(book)
+        false -> {
+          _totalPosition.value = 0.0
+          _isPlaying.value = false
 
-        eventBus.send(PlaybackCommand.PreparePlayback)
-      } else {
-        _isPlaybackReady.value = true
+          _playingBook.value = book
+          preferences.savePlayingItem(book)
+
+          queueBuildingItemId = book.id
+          eventBus.send(PlaybackCommand.PreparePlayback(book))
+        }
       }
     }
 
-    private fun updateProgress(detailedItem: DetailedItem) {
-      val currentIndex = mediaController.currentMediaItemIndex
-      val chapters = detailedItem.chapters
-      val accumulated = chapters.take(currentIndex.coerceIn(0, chapters.size)).sumOf { it.duration }
-      val currentFilePosition = mediaController.currentPosition / 1000.0
+    private fun updateProgressWhenReady() {
+      if (queueRebuildInFlight) return
+      _playingBook.value?.let { updateProgress(it) }
+    }
 
-      val newPosition = accumulated + currentFilePosition
-      _totalPosition.value = newPosition
+    private fun updateProgress(book: DetailedItem) {
+      if (player.isConnected.not()) return
+
+      _totalPosition.value =
+        PlaybackGeometry.totalPosition(
+          book = book,
+          mediaItemIndex = player.currentMediaItemIndex,
+          filePosition = player.currentPositionMs / 1000.0,
+        )
+
       updateCurrentTrackData()
-    }
-
-    private fun play() {
-      withMain {
-        if (!::mediaController.isInitialized) {
-          Timber.w("play() requested before media controller connected; deferring until connected")
-          deferredControllerActions.defer { play() }
-          return@withMain
-        }
-
-        mediaController.prepare()
-        mediaController.setPlaybackSpeed(preferences.getPlaybackSpeed())
-        mediaController.play()
-      }
-    }
-
-    private fun pause() {
-      withMain {
-        if (::mediaController.isInitialized) {
-          mediaController.pause()
-        }
-      }
-    }
-
-    private fun seekTo(position: Double) {
-      val book = playingBook.value ?: return
-
-      if (book.chapters.isEmpty()) {
-        Timber.d("Tried to seek on the empty book")
-        return
-      }
-
-      val overallDuration =
-        book
-          .chapters
-          .sumOf { it.duration }
-
-      val current = totalPosition.value
-
-      val direction =
-        when (current > maxOf(0.0, position)) {
-          true -> ScrollingDirection.BACKWARD
-          false -> ScrollingDirection.FORWARD
-        }
-
-      var safePosition = minOf(overallDuration, maxOf(0.0, position))
-
-      val startIndex = calculateChapterIndex(book, safePosition)
-      if (startIndex in book.chapters.indices && book.chapters[startIndex].available.not()) {
-        val forward = (startIndex..book.chapters.lastIndex).firstOrNull { book.chapters[it].available }
-        val backward = (startIndex downTo 0).firstOrNull { book.chapters[it].available }
-
-        val target =
-          when (direction) {
-            ScrollingDirection.FORWARD -> forward ?: backward
-            ScrollingDirection.BACKWARD -> backward ?: forward
-          }
-
-        target?.let { safePosition = book.chapters[it].start }
-      }
-
-      val (chapterIndex, chapterPosition) = calculateChapterIndexAndPosition(book, safePosition)
-
-      withMain {
-        if (::mediaController.isInitialized) {
-          mediaController.seekTo(chapterIndex, (chapterPosition * 1000).toLong())
-          _playingBook.value?.let { updateProgress(it) }
-        }
-      }
-
-      adjustTimer(safePosition)
-    }
-
-    private fun adjustTimer(position: Double) {
-      when (_timerOption.value) {
-        is CurrentEpisodeTimerOption -> {
-          updateTimer(
-            timerOption = _timerOption.value,
-            position = position,
-          )
-        }
-
-        is DurationTimerOption -> {}
-
-        null -> {}
-      }
     }
 
     private fun updateCurrentTrackData() {
       val book = playingBook.value ?: return
-      val totalPosition = totalPosition.value
+      val progress = PlaybackGeometry.chapterProgress(book, totalPosition.value)
 
-      val (trackIndex, trackPosition) = calculateChapterIndexAndPosition(book, totalPosition)
-
-      _currentChapterIndex.value = trackIndex
-      _currentChapterPosition.value = trackPosition
-      _currentChapterDuration.value =
-        book
-          .chapters
-          .getOrNull(trackIndex)
-          ?.duration
-          ?: 0.0
+      _currentChapterIndex.value = progress.index
+      _currentChapterPosition.value = progress.position
+      _currentChapterDuration.value = progress.duration
     }
 
-    suspend fun createBookmark(title: String? = null) {
-      Timber.d("Creating bookmark for ${_playingBook.value?.id} at position=${_totalPosition.value.toInt()}s")
-      val playingBook = _playingBook.value ?: return
-      val totalPosition = _totalPosition.value
+    private fun play() {
+      mainThread.run { player.whenConnected { player.play(preferences.getPlaybackSpeed()) } }
+    }
 
-      val chapterIndex = calculateChapterIndex(playingBook, totalPosition)
-      if (chapterIndex !in playingBook.chapters.indices) {
-        Timber.w("Unable to create bookmark: chapter index $chapterIndex out of bounds")
+    private fun pause() {
+      mainThread.run { player.pause() }
+    }
+
+    private fun seekTo(
+      position: Double,
+      step: Boolean = false,
+    ) {
+      val book = playingBook.value ?: return
+
+      if (queueRebuildInFlight) {
+        Timber.d("Ignoring seek to ${position.toInt()}s: the queue is being rebuilt")
         return
       }
-      val currentChapter = playingBook.chapters[chapterIndex].title
-      val chapterPosition = _currentChapterPosition.value
 
-      val bookmarkTitle =
-        when (title) {
-          null -> buildBookmarkTitle(currentChapter, chapterPosition)
-          else -> title
+      val target = PlaybackGeometry.resolveSeek(book, from = totalPosition.value, to = position)
+      if (target == null) {
+        Timber.d("Tried to seek on the empty book")
+        return
+      }
+
+      mainThread.run {
+        if (step) steps.expect(target.chapterIndex, target.chapterPositionMs)
+        player.seekTo(target.chapterIndex, target.chapterPositionMs)
+        updateProgressWhenReady()
+      }
+    }
+
+    fun refreshTimer() = adjustTimer(totalPosition.value)
+
+    private fun adjustTimer(position: Double) {
+      when (val option = _timerOption.value) {
+        is CurrentEpisodeTimerOption -> {
+          updateTimer(timerOption = option, position = position)
         }
 
-      mediaChannel
-        .createBookmark(
-          libraryItemId = playingBook.id,
-          totalPosition = totalPosition,
-          title = bookmarkTitle,
-        )
-
-      _bookmarks.value = mediaChannel.provideBookmarks(playingBook.id)
-    }
-
-    suspend fun dropBookmark(bookmark: Bookmark) {
-      Timber.d("Dropping bookmark for ${bookmark.libraryItemId} at position=${bookmark.totalPosition.toInt()}s")
-      mediaChannel.dropBookmark(bookmark = bookmark)
-
-      _bookmarks.value = mediaChannel.provideBookmarks(bookmark.libraryItemId)
-    }
-
-    suspend fun updateBookmarks() {
-      val book = playingBook.value ?: return
-      val bookmarks = withContext(Dispatchers.IO) { mediaChannel.updateAndProvideBookmarks(book.id) }
-
-      _bookmarks.value = bookmarks
-    }
-
-    private fun withMain(action: () -> Unit) {
-      when (Looper.myLooper() == Looper.getMainLooper()) {
-        true -> action()
-        false -> handler.post(action)
+        is DurationTimerOption, null -> {}
       }
     }
 
     private companion object {
-      private const val CURRENT_TRACK_REPLAY_THRESHOLD = 5
       private const val PROGRESS_UPDATE_INTERVAL_MS = 500L
 
       private fun getSeekTime(seconds: Int?): Long = seconds?.toLong() ?: 30L
     }
   }
-
-enum class ScrollingDirection {
-  FORWARD,
-  BACKWARD,
-}

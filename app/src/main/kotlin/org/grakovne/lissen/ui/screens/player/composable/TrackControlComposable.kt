@@ -42,25 +42,23 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import org.grakovne.lissen.R
 import org.grakovne.lissen.common.withHaptic
+import org.grakovne.lissen.domain.SeekTime
 import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.extensions.spokenDuration
 import org.grakovne.lissen.ui.screens.player.composable.common.provideForwardIcon
 import org.grakovne.lissen.ui.screens.player.composable.common.provideReplayIcon
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
 
 @Composable
 fun TrackControlComposable(
   viewModel: PlayerViewModel,
-  settingsViewModel: SettingsViewModel,
+  seekTime: SeekTime,
   modifier: Modifier = Modifier,
 ) {
   val isPlaying by viewModel.isPlaying.collectAsState()
   val currentTrackIndex by viewModel.currentChapterIndex.collectAsState()
   val currentTrackPosition by viewModel.currentChapterPosition.collectAsState()
   val currentTrackDuration by viewModel.currentChapterDuration.collectAsState()
-
-  val seekTime by settingsViewModel.seekTime.collectAsState()
 
   val book by viewModel.book.collectAsState()
   val chapters = book?.chapters ?: emptyList()
@@ -72,7 +70,7 @@ fun TrackControlComposable(
 
   LaunchedEffect(currentTrackPosition, currentTrackIndex, currentTrackDuration) {
     if (!isDragging) {
-      sliderPosition = currentTrackPosition
+      sliderPosition = safeSliderPosition(currentTrackPosition, currentTrackDuration)
     }
   }
 
@@ -104,7 +102,7 @@ fun TrackControlComposable(
           isDragging = false
           viewModel.seekTo(sliderPosition)
         },
-        valueRange = 0f..currentTrackDuration.toFloat(),
+        valueRange = 0f..safeSliderDuration(currentTrackDuration),
         colors =
           SliderDefaults.colors(
             thumbColor = colorScheme.primary,
@@ -232,4 +230,16 @@ fun TrackControlComposable(
       }
     }
   }
+}
+
+/** Corrupted metadata can report a negative or non-finite duration. An empty slider range crashes when coerced. */
+internal fun safeSliderDuration(duration: Double): Float = if (duration.isFinite() && duration > 0) duration.toFloat() else 0f
+
+internal fun safeSliderPosition(
+  position: Double,
+  duration: Double,
+): Double {
+  if (!position.isFinite()) return 0.0
+
+  return position.coerceIn(0.0, safeSliderDuration(duration).toDouble())
 }

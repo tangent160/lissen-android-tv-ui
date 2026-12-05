@@ -18,7 +18,9 @@ import org.grakovne.lissen.common.moshi
 import org.grakovne.lissen.domain.AllItemsDownloadOption
 import org.grakovne.lissen.domain.EqualizerSettings
 import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.RewindOnPauseSettings
 import org.grakovne.lissen.domain.SeekTime
+import org.grakovne.lissen.domain.SleepTimerSettings
 import org.grakovne.lissen.domain.connection.LocalUrl
 import org.grakovne.lissen.domain.connection.ServerRequestHeader
 import org.grakovne.lissen.domain.makeId
@@ -41,9 +43,6 @@ class SettingsBackupManagerTest {
     every { context.getSharedPreferences(any(), any()) } returns sharedPreferences
     every { sharedPreferences.edit() } returns editor
 
-    // Echo the requested default value back for any key that isn't explicitly stubbed by a
-    // test, so every getter falls through to its own documented default instead of a bare
-    // MockK relaxed value (which would trip enum .valueOf() calls on an empty string).
     every { sharedPreferences.getString(any(), any()) } answers { secondArg() }
     every { sharedPreferences.getBoolean(any(), any()) } answers { secondArg() }
     every { sharedPreferences.getInt(any(), any()) } answers { secondArg() }
@@ -112,6 +111,17 @@ class SettingsBackupManagerTest {
       assertTrue(backup.softwareCodecsEnabled == true)
       assertTrue(backup.hideCompleted == true)
       assertEquals("AUTHOR", backup.libraryGrouping)
+    }
+
+    @Test
+    fun `maps the grouping of every library and names the active library's one`() {
+      every { sharedPreferences.getString("preferred_library_id", any()) } returns "l2"
+      every { sharedPreferences.getString("library_groupings", any()) } returns """{"l1":"SERIES","l2":"PLAYLIST"}"""
+
+      val backup = preferences.exportSettings()
+
+      assertEquals(mapOf("l1" to "SERIES", "l2" to "PLAYLIST"), backup.libraryGroupings)
+      assertEquals("PLAYLIST", backup.libraryGrouping)
     }
 
     @Test
@@ -193,6 +203,33 @@ class SettingsBackupManagerTest {
     }
 
     @Test
+    fun `maps rewind on pause settings`() {
+      every { sharedPreferences.getString("rewind_on_pause_settings", null) } returns
+        """{"enabled":true,"seconds":10}"""
+
+      val backup = preferences.exportSettings()
+
+      assertEquals(RewindOnPauseSettings(enabled = true, seconds = 10), backup.rewindOnPause)
+    }
+
+    @Test
+    fun `maps sleep timer settings`() {
+      every { sharedPreferences.getString("sleep_timer_settings", null) } returns
+        """{"fadeEnabled":true,"fadeSeconds":45}"""
+
+      val backup = preferences.exportSettings()
+
+      assertEquals(SleepTimerSettings(fadeEnabled = true, fadeSeconds = 45), backup.sleepTimerSettings)
+    }
+
+    @Test
+    fun `maps sleep timer settings defaults when nothing stored`() {
+      val backup = preferences.exportSettings()
+
+      assertEquals(SleepTimerSettings.Default, backup.sleepTimerSettings)
+    }
+
+    @Test
     fun `maps crash reporting, activity logging, force cache, bypass ssl and user agent`() {
       every { sharedPreferences.getBoolean("acra.enable", true) } returns false
       every { sharedPreferences.getBoolean("activity_logging_enabled", true) } returns false
@@ -212,7 +249,7 @@ class SettingsBackupManagerTest {
     @Test
     fun `maps custom headers and local urls`() {
       val headers = listOf(ServerRequestHeader(name = "X-Token", value = "abc"))
-      val urls = listOf(LocalUrl(ssid = "HomeWifi", route = "http://192.168.1.1"))
+      val urls = listOf(LocalUrl(route = "http://192.168.1.1"))
 
       val headersType = Types.newParameterizedType(List::class.java, ServerRequestHeader::class.java)
       val urlsType = Types.newParameterizedType(List::class.java, LocalUrl::class.java)
@@ -239,6 +276,7 @@ class SettingsBackupManagerTest {
       assertEquals("disabled", backup.autoDownloadOptionId)
       assertEquals(listOf(LibraryType.LIBRARY.name, LibraryType.PODCAST.name), backup.autoDownloadLibraryTypes)
       assertEquals(SeekTime.Default, backup.seekTime)
+      assertEquals(RewindOnPauseSettings.Default, backup.rewindOnPause)
       assertEquals(EqualizerSettings.Default, backup.equalizer)
       assertEquals(LibraryOrderingConfiguration.default, backup.libraryOrdering)
       assertEquals(DEFAULT_USER_AGENT, backup.userAgent)
@@ -279,6 +317,43 @@ class SettingsBackupManagerTest {
     fun `ignores invalid library grouping string`() {
       preferences.importSettings(SettingsBackup(libraryGrouping = "NOT_A_GROUPING"))
       verify(exactly = 0) { editor.putString("library_grouping", any()) }
+      verify(exactly = 0) { editor.putString("library_groupings", any()) }
+    }
+
+    @Test
+    fun `restores the grouping of every library`() {
+      preferences.importSettings(SettingsBackup(libraryGroupings = mapOf("l1" to "SERIES", "l2" to "PLAYLIST", "l3" to "NOT_A_GROUPING")))
+
+      verify { editor.putString("library_groupings", """{"l1":"SERIES","l2":"PLAYLIST"}""") }
+    }
+
+    @Test
+    fun `the single grouping fills in the active library when the restored map has no entry for it`() {
+      every { sharedPreferences.getString("preferred_library_id", any()) } returns "l1"
+
+      preferences.importSettings(SettingsBackup(libraryGrouping = "SERIES", libraryGroupings = mapOf("l2" to "PLAYLIST")))
+
+      verify { editor.putString("library_groupings", """{"l2":"PLAYLIST"}""") }
+      verify { editor.putString("library_groupings", """{"l1":"SERIES"}""") }
+    }
+
+    @Test
+    fun `the single grouping does not override the active library's own restored entry`() {
+      every { sharedPreferences.getString("preferred_library_id", any()) } returns "l1"
+
+      preferences.importSettings(SettingsBackup(libraryGrouping = "SERIES", libraryGroupings = mapOf("l1" to "AUTHOR")))
+
+      verify(exactly = 1) { editor.putString("library_groupings", any()) }
+      verify { editor.putString("library_groupings", """{"l1":"AUTHOR"}""") }
+    }
+
+    @Test
+    fun `an old backup's single grouping applies to the active library`() {
+      every { sharedPreferences.getString("preferred_library_id", any()) } returns "l1"
+
+      preferences.importSettings(SettingsBackup(libraryGrouping = "AUTHOR"))
+
+      verify { editor.putString("library_groupings", """{"l1":"AUTHOR"}""") }
     }
 
     @Test
@@ -423,6 +498,34 @@ class SettingsBackupManagerTest {
     }
 
     @Test
+    fun `saves rewind on pause settings`() {
+      preferences.importSettings(SettingsBackup(rewindOnPause = RewindOnPauseSettings(enabled = true, seconds = 10)))
+
+      verify { editor.putString("rewind_on_pause_settings", """{"enabled":true,"seconds":10}""") }
+    }
+
+    @Test
+    fun `skips rewind on pause settings when absent`() {
+      preferences.importSettings(SettingsBackup())
+
+      verify(exactly = 0) { editor.putString("rewind_on_pause_settings", any()) }
+    }
+
+    @Test
+    fun `saves sleep timer settings`() {
+      preferences.importSettings(SettingsBackup(sleepTimerSettings = SleepTimerSettings(fadeEnabled = true, fadeSeconds = 45)))
+
+      verify { editor.putString("sleep_timer_settings", """{"fadeEnabled":true,"fadeSeconds":45}""") }
+    }
+
+    @Test
+    fun `skips sleep timer fade settings when absent`() {
+      preferences.importSettings(SettingsBackup())
+
+      verify(exactly = 0) { editor.putString("sleep_timer_settings", any()) }
+    }
+
+    @Test
     fun `enables force cache when true`() {
       preferences.importSettings(SettingsBackup(forceCacheEnabled = true))
       verify { editor.putBoolean("cache_force_enabled", true) }
@@ -443,12 +546,12 @@ class SettingsBackupManagerTest {
     @Test
     fun `saves custom headers and local urls when present`() {
       val headers = listOf(ServerRequestHeader(name = "X-Token", value = "abc"))
-      val urls = listOf(LocalUrl(ssid = "HomeWifi", route = "http://192.168.1.1"))
+      val urls = listOf(LocalUrl(route = "http://192.168.1.1"))
 
       preferences.importSettings(SettingsBackup(customHeaders = headers, localUrls = urls))
 
       verify { editor.putString("custom_headers", match { it.contains("X-Token") }) }
-      verify { editor.putString("local_urls", match { it.contains("HomeWifi") }) }
+      verify { editor.putString("local_urls", match { it.contains("192.168.1.1") }) }
     }
 
     @Test

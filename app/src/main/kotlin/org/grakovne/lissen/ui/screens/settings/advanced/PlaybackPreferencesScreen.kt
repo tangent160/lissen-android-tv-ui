@@ -34,13 +34,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import org.grakovne.lissen.R
 import org.grakovne.lissen.common.restartApplication
 import org.grakovne.lissen.ui.navigation.AppNavigationService
-import org.grakovne.lissen.ui.screens.settings.composable.DefaultTimerSettingsComposable
 import org.grakovne.lissen.ui.screens.settings.composable.EqualizerSettingsComposable
 import org.grakovne.lissen.ui.screens.settings.composable.PlaybackVolumeBoostSettingsComposable
 import org.grakovne.lissen.ui.screens.settings.composable.SettingsInfoBanner
 import org.grakovne.lissen.ui.screens.settings.composable.SettingsToggleItem
 import org.grakovne.lissen.ui.screens.settings.composable.SettingsTopAppBar
-import org.grakovne.lissen.viewmodel.SettingsViewModel
+import org.grakovne.lissen.viewmodel.PlaybackSettingsViewModel
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,7 +47,7 @@ fun PlaybackPreferencesScreen(
   onBack: () -> Unit,
   navController: AppNavigationService,
 ) {
-  val viewModel: SettingsViewModel = hiltViewModel()
+  val viewModel: PlaybackSettingsViewModel = hiltViewModel()
   val softwareCodecsEnabled by viewModel.softwareCodecsEnabled.collectAsState()
   val softwareCodecsEnabledOnStart = viewModel.softwareCodecsEnabledOnStart
   val context = LocalContext.current
@@ -91,7 +90,11 @@ fun PlaybackPreferencesScreen(
           onclick = { navController.showSeekSettings() },
         )
 
-        DefaultTimerSettingsComposable(viewModel)
+        AdvancedSettingsNavigationItemComposable(
+          title = stringResource(R.string.sleep_timer_settings_title),
+          description = stringResource(R.string.sleep_timer_settings_description),
+          onclick = { navController.showSleepTimerSettings() },
+        )
 
         SettingsToggleItem(
           title = stringResource(R.string.settings_screen_software_codecs_enabled_title),

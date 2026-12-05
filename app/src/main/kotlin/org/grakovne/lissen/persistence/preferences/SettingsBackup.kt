@@ -4,7 +4,9 @@ import androidx.annotation.Keep
 import com.squareup.moshi.JsonClass
 import org.grakovne.lissen.common.LibraryOrderingConfiguration
 import org.grakovne.lissen.domain.EqualizerSettings
+import org.grakovne.lissen.domain.RewindOnPauseSettings
 import org.grakovne.lissen.domain.SeekTime
+import org.grakovne.lissen.domain.SleepTimerSettings
 import org.grakovne.lissen.domain.connection.LocalUrl
 import org.grakovne.lissen.domain.connection.ServerRequestHeader
 
@@ -17,11 +19,13 @@ data class SettingsBackup(
   val playbackSpeed: Float? = null,
   val volumeBoost: Int? = null,
   val seekTime: SeekTime? = null,
+  val rewindOnPause: RewindOnPauseSettings? = null,
   val equalizer: EqualizerSettings? = null,
   val audioFocusLossPolicy: String? = null,
   val softwareCodecsEnabled: Boolean? = null,
   val hideCompleted: Boolean? = null,
   val libraryGrouping: String? = null,
+  val libraryGroupings: Map<String, String>? = null,
   val libraryOrdering: LibraryOrderingConfiguration? = null,
   val autoDownloadOptionId: String? = null,
   val autoDownloadNetworkType: String? = null,
@@ -30,6 +34,7 @@ data class SettingsBackup(
   val downloadChaptersCount: Int? = null,
   val defaultSleepTimerType: String? = null,
   val defaultSleepTimerMinutes: Int? = null,
+  val sleepTimerSettings: SleepTimerSettings? = null,
   val crashReportingEnabled: Boolean? = null,
   val activityLoggingEnabled: Boolean? = null,
   val forceCacheEnabled: Boolean? = null,

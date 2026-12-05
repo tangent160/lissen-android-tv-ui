@@ -24,8 +24,10 @@ import org.grakovne.lissen.R
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.adaptive.tv.tvContentWidth
 import org.grakovne.lissen.ui.navigation.AppNavigationService
-import org.grakovne.lissen.viewmodel.SettingsViewModel
+import org.grakovne.lissen.viewmodel.ConnectionSettingsViewModel
+import org.grakovne.lissen.viewmodel.LibrarySettingsViewModel
 import kotlin.math.roundToInt
 
 /**
@@ -36,7 +38,8 @@ import kotlin.math.roundToInt
 @Composable
 fun TvSettingsScreen(
   navController: AppNavigationService,
-  viewModel: SettingsViewModel = hiltViewModel(),
+  viewModel: ConnectionSettingsViewModel = hiltViewModel(),
+  librarySettingsViewModel: LibrarySettingsViewModel = hiltViewModel(),
 ) {
   val tvPreferences = rememberTvPreferences()
   val dimTimeoutSeconds by tvPreferences.dimTimeoutSecondsFlow
@@ -48,11 +51,11 @@ fun TvSettingsScreen(
 
   val host by viewModel.host.collectAsState()
   val username by viewModel.username.collectAsState()
-  val libraries by viewModel.libraries.collectAsState()
-  val preferredLibrary by viewModel.preferredLibrary.collectAsState()
+  val libraries by librarySettingsViewModel.libraries.collectAsState()
+  val preferredLibrary by librarySettingsViewModel.preferredLibrary.collectAsState()
 
   LaunchedEffect(Unit) {
-    viewModel.fetchLibraries()
+    librarySettingsViewModel.fetchLibraries()
     viewModel.refreshConnectionInfo()
   }
 
@@ -88,7 +91,7 @@ fun TvSettingsScreen(
 
     Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
-    LazyColumn(modifier = Modifier.width(560.dp)) {
+    LazyColumn(modifier = Modifier.width(tvContentWidth(560.dp))) {
       item(key = "library") {
         TvSettingsItem(
           title = stringResource(R.string.library_screen_library_title),
@@ -97,9 +100,16 @@ fun TvSettingsScreen(
             if (libraries.isNotEmpty()) {
               val currentIndex = libraries.indexOfFirst { it.id == preferredLibrary?.id }
               val next = libraries[(currentIndex + 1) % libraries.size]
-              viewModel.preferLibrary(next)
+              librarySettingsViewModel.preferLibrary(next)
             }
           },
+        )
+      }
+
+      item(key = "connection") {
+        TvSettingsItem(
+          title = stringResource(R.string.connection_settings_title),
+          onClick = { navController.showConnectionSettings() },
         )
       }
 
@@ -114,6 +124,27 @@ fun TvSettingsScreen(
         TvSettingsItem(
           title = stringResource(R.string.settings_screen_seek_time_title),
           onClick = { navController.showSeekSettings() },
+        )
+      }
+
+      item(key = "sleep_timer") {
+        TvSettingsItem(
+          title = stringResource(R.string.sleep_timer_settings_title),
+          onClick = { navController.showSleepTimerSettings() },
+        )
+      }
+
+      item(key = "appearance") {
+        TvSettingsItem(
+          title = stringResource(R.string.appearance_preferences_title),
+          onClick = { navController.showAppearancePreferences() },
+        )
+      }
+
+      item(key = "download_settings") {
+        TvSettingsItem(
+          title = stringResource(R.string.download_settings_title),
+          onClick = { navController.showCacheSettings() },
         )
       }
 

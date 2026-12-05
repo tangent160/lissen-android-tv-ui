@@ -14,11 +14,23 @@ import org.grakovne.lissen.content.cache.persistent.converter.CachedBookEntityDe
 import org.grakovne.lissen.content.cache.persistent.converter.CachedBookEntityRecentConverter
 import org.grakovne.lissen.content.cache.persistent.converter.MediaProgressEntityConverter
 import org.grakovne.lissen.content.cache.persistent.dao.CachedBookDao
-import org.grakovne.lissen.content.cache.persistent.entity.AuthorEntry
 import org.grakovne.lissen.content.cache.persistent.entity.BookEntity
+import org.grakovne.lissen.content.cache.persistent.entity.CachedBookEntity
 import org.grakovne.lissen.content.cache.persistent.entity.GroupedEntry
+import org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity
+import org.grakovne.lissen.content.cache.persistent.entity.NameGroupEntry
+import org.grakovne.lissen.content.cache.persistent.entity.PlaylistGroupEntry
+import org.grakovne.lissen.content.cache.persistent.entity.PlaylistMemberEntry
+import org.grakovne.lissen.domain.BookFile
+import org.grakovne.lissen.domain.DetailedItem
+import org.grakovne.lissen.domain.Library
 import org.grakovne.lissen.domain.LibraryEntry
 import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.MediaProgress
+import org.grakovne.lissen.domain.PlaybackProgress
+import org.grakovne.lissen.domain.PlayingChapter
+import org.grakovne.lissen.domain.PlaylistItem
+import org.grakovne.lissen.domain.RecentBook
 import org.grakovne.lissen.persistence.preferences.LibraryPreferences
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -33,6 +45,7 @@ class CachedBookRepositoryTest {
   private val cachedBookEntityDetailedConverter = mockk<CachedBookEntityDetailedConverter>(relaxed = true)
   private val cachedBookEntityRecentConverter = mockk<CachedBookEntityRecentConverter>(relaxed = true)
   private val mediaProgressEntityConverter = mockk<MediaProgressEntityConverter>(relaxed = true)
+  private val cachedLibraryRepository = mockk<CachedLibraryRepository>(relaxed = true)
   private val preferences = mockk<LibraryPreferences>(relaxed = true)
 
   private lateinit var repository: CachedBookRepository
@@ -50,6 +63,7 @@ class CachedBookRepositoryTest {
         cachedBookEntityDetailedConverter = cachedBookEntityDetailedConverter,
         cachedBookEntityRecentConverter = cachedBookEntityRecentConverter,
         mediaProgressEntityConverter = mediaProgressEntityConverter,
+        cachedLibraryRepository = cachedLibraryRepository,
         preferences = preferences,
       )
   }
@@ -222,10 +236,10 @@ class CachedBookRepositoryTest {
   fun `maps author rows into paged author entries`() =
     runBlocking {
       coEvery { bookDao.countRaw(any()) } returns 2
-      coEvery { bookDao.fetchAuthorEntries(any()) } returns
+      coEvery { bookDao.fetchNameGroupEntries(any()) } returns
         listOf(
-          AuthorEntry(author = "Andy Weir", bookCount = 1),
-          AuthorEntry(author = "Frank Herbert", bookCount = 2),
+          NameGroupEntry(name = "Andy Weir", bookCount = 1),
+          NameGroupEntry(name = "Frank Herbert", bookCount = 2),
         )
 
       val page = repository.fetchAuthorsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
@@ -239,6 +253,19 @@ class CachedBookRepositoryTest {
       val second = page.items[1] as LibraryEntry.AuthorEntry
       assertEquals("Frank Herbert", second.id)
       assertEquals(2, second.bookCount)
+    }
+
+  @Test
+  fun `maps genre and narrator rows into entries identified by name`() =
+    runBlocking {
+      coEvery { bookDao.countRaw(any()) } returns 1
+      coEvery { bookDao.fetchNameGroupEntries(any()) } returns listOf(NameGroupEntry(name = "Fantasy", bookCount = 3))
+
+      val genres = repository.fetchGenresGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
+      assertEquals(listOf(LibraryEntry.GenreEntry(id = "Fantasy", name = "Fantasy", bookCount = 3)), genres.items)
+
+      val narrators = repository.fetchNarratorsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
+      assertEquals(listOf(LibraryEntry.NarratorEntry(id = "Fantasy", name = "Fantasy", bookCount = 3)), narrators.items)
     }
 
   @Test
@@ -263,7 +290,7 @@ class CachedBookRepositoryTest {
       val page = repository.fetchAuthorsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
       assertEquals(0, page.totalItems)
       assertTrue(page.items.isEmpty())
-      coVerify(exactly = 0) { bookDao.fetchAuthorEntries(any()) }
+      coVerify(exactly = 0) { bookDao.fetchNameGroupEntries(any()) }
     }
 
   @Test
@@ -280,6 +307,20 @@ class CachedBookRepositoryTest {
       assertEquals(listOf("b1", "b3"), books.map { it.id })
       assertTrue(query.captured.sql.contains("WHERE libraryId = ?"))
       assertTrue(query.captured.sql.contains("instr(author, ',')"))
+    }
+
+  @Test
+  fun `series items including finished skip the hide completed filter`() =
+    runBlocking {
+      every { preferences.getHideCompleted() } returns true
+      val queries = mutableListOf<SupportSQLiteQuery>()
+      coEvery { bookDao.fetchCachedBooks(capture(queries)) } returns emptyList()
+
+      repository.fetchSeriesItems(LIBRARY_ID, "ser", libraryType = LibraryType.LIBRARY, includeFinished = true)
+      repository.fetchSeriesItems(LIBRARY_ID, "ser", libraryType = LibraryType.LIBRARY)
+
+      assertFalse(queries[0].sql.contains("isFinished"))
+      assertTrue(queries[1].sql.contains("isFinished"))
     }
 
   @Test
@@ -324,8 +365,8 @@ class CachedBookRepositoryTest {
 
       repository.removeBook("b1")
 
-      io.mockk.coVerify { bookDao.deleteMediaProgress("b1") }
-      io.mockk.coVerify { bookDao.deleteBook(book) }
+      coVerify { bookDao.deleteMediaProgress("b1") }
+      coVerify { bookDao.deleteBook(book) }
     }
 
   @Test
@@ -335,14 +376,14 @@ class CachedBookRepositoryTest {
 
       repository.removeBook("missing")
 
-      io.mockk.coVerify(exactly = 0) { bookDao.deleteBook(any()) }
+      coVerify(exactly = 0) { bookDao.deleteBook(any()) }
     }
 
   @Test
   fun `cacheBook delegates to the dao`() =
     runBlocking {
       val item =
-        org.grakovne.lissen.domain.DetailedItem(
+        DetailedItem(
           id = "b1",
           title = "Title",
           subtitle = null,
@@ -363,8 +404,107 @@ class CachedBookRepositoryTest {
 
       repository.cacheBook(item, emptyList(), emptyList())
 
-      io.mockk.coVerify { bookDao.upsertCachedBook(item, emptyList(), emptyList()) }
+      coVerify { bookDao.upsertCachedBook(item, emptyList(), emptyList()) }
     }
+
+  @Test
+  fun `cacheBook stores the item in the canonical order with the progress translated`() =
+    runBlocking {
+      val playing =
+        orderedItem(
+          listOf(
+            orderedChapter("c1", index = 1, publishedAt = 2L),
+            orderedChapter("c0", index = 0, publishedAt = 1L),
+          ),
+          currentTime = 15.0,
+        )
+      val bookSlot = slot<DetailedItem>()
+      coEvery { bookDao.upsertCachedBook(capture(bookSlot), any(), any()) } returns Unit
+
+      repository.cacheBook(playing, emptyList(), emptyList())
+
+      assertEquals(listOf("c0", "c1"), bookSlot.captured.chapters.map { it.id })
+      assertEquals(listOf("f-c0", "f-c1"), bookSlot.captured.files.map { it.id })
+      assertEquals(listOf(0.0, 10.0), bookSlot.captured.chapters.map { it.start })
+
+      assertEquals(5.0, bookSlot.captured.progress?.currentTime)
+    }
+
+  @Test
+  fun `syncProgress writes the canonical position and pins an overshoot to the end`() =
+    runBlocking {
+      val playing =
+        orderedItem(
+          listOf(
+            orderedChapter("c1", index = 1, publishedAt = 2L),
+            orderedChapter("c0", index = 0, publishedAt = 1L),
+          ),
+          currentTime = null,
+        )
+      val progressSlot = slot<MediaProgressEntity>()
+      coEvery { bookDao.upsertMediaProgress(capture(progressSlot)) } returns Unit
+
+      repository.syncProgress(playing, PlaybackProgress(currentChapterTime = 5.0, currentTotalTime = 5.0))
+      assertEquals(15.0, progressSlot.captured.currentTime)
+      assertFalse(progressSlot.captured.isFinished)
+
+      repository.syncProgress(playing, PlaybackProgress(currentChapterTime = 10.3, currentTotalTime = 20.3))
+      assertEquals(20.0, progressSlot.captured.currentTime)
+      assertTrue(progressSlot.captured.isFinished)
+
+      repository.syncProgress(playing, PlaybackProgress(currentChapterTime = 9.9, currentTotalTime = 9.9))
+      assertEquals(19.9, progressSlot.captured.currentTime, 1e-9)
+      assertFalse(progressSlot.captured.isFinished)
+    }
+
+  private fun orderedChapter(
+    id: String,
+    index: Int,
+    publishedAt: Long?,
+  ) = PlayingChapter(
+    id = id,
+    title = id,
+    start = 0.0,
+    end = 10.0,
+    duration = 10.0,
+    available = true,
+    podcastEpisodeState = null,
+    index = index,
+    publishedAt = publishedAt,
+  )
+
+  private fun orderedItem(
+    chapters: List<PlayingChapter>,
+    currentTime: Double?,
+  ): DetailedItem {
+    var accumulated = 0.0
+    val bounded =
+      chapters.map {
+        val start = accumulated
+        accumulated += it.duration
+        it.copy(start = start, end = accumulated)
+      }
+
+    return DetailedItem(
+      id = "b1",
+      title = "Title",
+      subtitle = null,
+      author = null,
+      narrator = null,
+      publisher = null,
+      series = emptyList(),
+      year = null,
+      abstract = null,
+      files = bounded.map { BookFile(id = "f-${it.id}", name = it.id, duration = it.duration, size = 0, mimeType = "audio/mpeg") },
+      chapters = bounded,
+      progress = currentTime?.let { MediaProgress(currentTime = it, isFinished = false, lastUpdate = 1L) },
+      libraryId = LIBRARY_ID,
+      localProvided = false,
+      createdAt = 0L,
+      updatedAt = 0L,
+      libraryType = LibraryType.PODCAST,
+    )
+  }
 
   @Test
   fun `provideCacheState by book id delegates to the dao`() {
@@ -385,10 +525,17 @@ class CachedBookRepositoryTest {
   @Test
   fun `fetchCachedItems maps cached entries through the detailed converter`() =
     runBlocking {
-      val cached = mockk<org.grakovne.lissen.content.cache.persistent.entity.CachedBookEntity>()
-      val detailed = mockk<org.grakovne.lissen.domain.DetailedItem>()
+      val cached = mockk<CachedBookEntity>(relaxed = true)
+      val detailed = mockk<DetailedItem>()
       coEvery { bookDao.fetchCachedItems() } returns listOf(cached)
-      every { cachedBookEntityDetailedConverter.apply(cached) } returns detailed
+      every { cached.detailedBook.libraryId } returns LIBRARY_ID
+      coEvery { cachedLibraryRepository.fetchLibraryTypes() } returns mapOf(LIBRARY_ID to LibraryType.LIBRARY)
+      every {
+        cachedBookEntityDetailedConverter.apply(
+          entity = cached,
+          libraryType = LibraryType.LIBRARY,
+        )
+      } returns detailed
 
       assertEquals(listOf(detailed), repository.fetchCachedItems())
     }
@@ -396,12 +543,38 @@ class CachedBookRepositoryTest {
   @Test
   fun `fetchCachedItems with paging maps cached entries through the detailed converter`() =
     runBlocking {
-      val cached = mockk<org.grakovne.lissen.content.cache.persistent.entity.CachedBookEntity>()
-      val detailed = mockk<org.grakovne.lissen.domain.DetailedItem>()
+      val cached = mockk<CachedBookEntity>(relaxed = true)
+      val detailed = mockk<DetailedItem>()
       coEvery { bookDao.fetchCachedItems(pageSize = 20, pageNumber = 0) } returns listOf(cached)
-      every { cachedBookEntityDetailedConverter.apply(cached) } returns detailed
+      every { cached.detailedBook.libraryId } returns LIBRARY_ID
+      coEvery { cachedLibraryRepository.fetchLibraryTypes() } returns mapOf(LIBRARY_ID to LibraryType.PODCAST)
+      every {
+        cachedBookEntityDetailedConverter.apply(
+          entity = cached,
+          libraryType = LibraryType.PODCAST,
+        )
+      } returns detailed
 
       assertEquals(listOf(detailed), repository.fetchCachedItems(pageSize = 20, pageNumber = 0))
+    }
+
+  @Test
+  fun `fetchCachedItems falls back to the active library type when the library table misses the library`() =
+    runBlocking {
+      val cached = mockk<CachedBookEntity>(relaxed = true)
+      val detailed = mockk<DetailedItem>()
+      coEvery { bookDao.fetchCachedItems() } returns listOf(cached)
+      every { cached.detailedBook.libraryId } returns LIBRARY_ID
+      coEvery { cachedLibraryRepository.fetchLibraryTypes() } returns emptyMap()
+      every { preferences.getPreferredLibrary() } returns Library(LIBRARY_ID, "Library", LibraryType.PODCAST)
+      every {
+        cachedBookEntityDetailedConverter.apply(
+          entity = cached,
+          libraryType = LibraryType.PODCAST,
+        )
+      } returns detailed
+
+      assertEquals(listOf(detailed), repository.fetchCachedItems())
     }
 
   @Test
@@ -457,15 +630,15 @@ class CachedBookRepositoryTest {
       coEvery { bookDao.fetchRecentlyListenedCachedBooks(libraryId = LIBRARY_ID) } returns listOf(book1, book2)
       coEvery { bookDao.fetchMediaProgress(listOf("b1", "b2")) } returns
         listOf(
-          org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity(
+          MediaProgressEntity(
             bookId = "b1",
             currentTime = 10.0,
             isFinished = false,
             lastUpdate = 100L,
           ),
         )
-      val recent1 = mockk<org.grakovne.lissen.domain.RecentBook>()
-      val recent2 = mockk<org.grakovne.lissen.domain.RecentBook>()
+      val recent1 = mockk<RecentBook>()
+      val recent2 = mockk<RecentBook>()
       every { cachedBookEntityRecentConverter.apply(book1, 100L to 10.0) } returns recent1
       every { cachedBookEntityRecentConverter.apply(book2, null) } returns recent2
 
@@ -477,10 +650,36 @@ class CachedBookRepositoryTest {
   @Test
   fun `fetchBook maps the cached entity through the detailed converter`() =
     runBlocking {
-      val cached = mockk<org.grakovne.lissen.content.cache.persistent.entity.CachedBookEntity>()
-      val detailed = mockk<org.grakovne.lissen.domain.DetailedItem>()
+      val cached = mockk<CachedBookEntity>(relaxed = true)
+      val detailed = mockk<DetailedItem>()
       coEvery { bookDao.fetchCachedBook("b1") } returns cached
-      every { cachedBookEntityDetailedConverter.apply(cached) } returns detailed
+      every { cached.detailedBook.libraryId } returns LIBRARY_ID
+      coEvery { cachedLibraryRepository.fetchLibraryType(LIBRARY_ID) } returns LibraryType.LIBRARY
+      every {
+        cachedBookEntityDetailedConverter.apply(
+          entity = cached,
+          libraryType = LibraryType.LIBRARY,
+        )
+      } returns detailed
+
+      assertEquals(detailed, repository.fetchBook("b1"))
+    }
+
+  @Test
+  fun `fetchBook falls back to the active library type when the library table misses the library`() =
+    runBlocking {
+      val cached = mockk<CachedBookEntity>(relaxed = true)
+      val detailed = mockk<DetailedItem>()
+      coEvery { bookDao.fetchCachedBook("b1") } returns cached
+      every { cached.detailedBook.libraryId } returns LIBRARY_ID
+      coEvery { cachedLibraryRepository.fetchLibraryType(LIBRARY_ID) } returns null
+      every { preferences.getPreferredLibrary() } returns Library(LIBRARY_ID, "Library", LibraryType.PODCAST)
+      every {
+        cachedBookEntityDetailedConverter.apply(
+          entity = cached,
+          libraryType = LibraryType.PODCAST,
+        )
+      } returns detailed
 
       assertEquals(detailed, repository.fetchBook("b1"))
     }
@@ -497,13 +696,13 @@ class CachedBookRepositoryTest {
   fun `fetchMediaProgress maps the entity through the converter when present`() =
     runBlocking {
       val entity =
-        org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity(
+        MediaProgressEntity(
           bookId = "b1",
           currentTime = 5.0,
           isFinished = false,
           lastUpdate = 1L,
         )
-      val progress = mockk<org.grakovne.lissen.domain.MediaProgress>()
+      val progress = mockk<MediaProgress>()
       coEvery { bookDao.fetchMediaProgress("b1") } returns entity
       every { mediaProgressEntityConverter.apply(entity) } returns progress
 
@@ -522,7 +721,7 @@ class CachedBookRepositoryTest {
   fun `syncProgress marks the item finished when total time matches the sum of chapter durations`() =
     runBlocking {
       val item =
-        org.grakovne.lissen.domain.DetailedItem(
+        DetailedItem(
           id = "b1",
           title = "Title",
           subtitle = null,
@@ -535,7 +734,7 @@ class CachedBookRepositoryTest {
           files = emptyList(),
           chapters =
             listOf(
-              org.grakovne.lissen.domain.PlayingChapter(
+              PlayingChapter(
                 id = "c1",
                 title = "Chapter 1",
                 start = 0.0,
@@ -551,13 +750,12 @@ class CachedBookRepositoryTest {
           createdAt = 0L,
           updatedAt = 0L,
         )
-      val progressSlot = io.mockk.slot<org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity>()
+      val progressSlot = slot<MediaProgressEntity>()
       coEvery { bookDao.upsertMediaProgress(capture(progressSlot)) } returns Unit
 
       repository.syncProgress(
         item,
-        org.grakovne.lissen.domain
-          .PlaybackProgress(currentChapterTime = 60.0, currentTotalTime = 60.0),
+        PlaybackProgress(currentChapterTime = 60.0, currentTotalTime = 60.0),
       )
 
       assertTrue(progressSlot.captured.isFinished)
@@ -569,7 +767,7 @@ class CachedBookRepositoryTest {
   fun `syncProgress marks the item unfinished when total time is below the chapter sum`() =
     runBlocking {
       val item =
-        org.grakovne.lissen.domain.DetailedItem(
+        DetailedItem(
           id = "b1",
           title = "Title",
           subtitle = null,
@@ -582,7 +780,7 @@ class CachedBookRepositoryTest {
           files = emptyList(),
           chapters =
             listOf(
-              org.grakovne.lissen.domain.PlayingChapter(
+              PlayingChapter(
                 id = "c1",
                 title = "Chapter 1",
                 start = 0.0,
@@ -598,16 +796,92 @@ class CachedBookRepositoryTest {
           createdAt = 0L,
           updatedAt = 0L,
         )
-      val progressSlot = io.mockk.slot<org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity>()
+      val progressSlot = slot<MediaProgressEntity>()
       coEvery { bookDao.upsertMediaProgress(capture(progressSlot)) } returns Unit
 
       repository.syncProgress(
         item,
-        org.grakovne.lissen.domain
-          .PlaybackProgress(currentChapterTime = 30.0, currentTotalTime = 30.0),
+        PlaybackProgress(currentChapterTime = 30.0, currentTotalTime = 30.0),
       )
 
       assertFalse(progressSlot.captured.isFinished)
+    }
+
+  private fun member(
+    playlistId: String,
+    bookId: String,
+    episodeId: String? = null,
+    episodeTitle: String? = null,
+    position: Int,
+  ) = PlaylistMemberEntry(playlistId = playlistId, bookId = bookId, episodeId = episodeId, episodeTitle = episodeTitle, position = position)
+
+  @Test
+  fun `playlist grouping maps the cached rows into playlist entries`() =
+    runBlocking {
+      coEvery { bookDao.countRaw(any()) } returns 1
+      coEvery { bookDao.fetchPlaylistGroupEntries(any()) } returns listOf(PlaylistGroupEntry(id = "pl-1", name = "Commute"))
+      coEvery { bookDao.fetchPlaylistMemberEntries(any()) } returns
+        listOf(
+          member("pl-1", "p1", episodeId = "e1", episodeTitle = "Monday", position = 0),
+          member("pl-1", "b2", position = 1),
+          member("pl-1", "p1", episodeId = "e2", episodeTitle = "Tuesday", position = 2),
+        )
+      coEvery { bookDao.fetchBooksByIds(listOf("p1", "b2")) } returns listOf(entity("b2", author = "Andy Weir"), entity("p1"))
+
+      val playlists = repository.fetchPlaylistsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
+      val commute = playlists.items.single() as LibraryEntry.PlaylistEntry
+
+      assertEquals("Commute", commute.name)
+      assertEquals(3, commute.itemCount)
+      assertEquals(listOf("p1", "b2"), commute.coverItemIds)
+      assertEquals(
+        listOf(
+          PlaylistItem.EpisodeItem(book = commute.items[0].book, episodeId = "e1", title = "Monday"),
+          PlaylistItem.BookItem(commute.items[1].book),
+          PlaylistItem.EpisodeItem(book = commute.items[2].book, episodeId = "e2", title = "Tuesday"),
+        ),
+        commute.items,
+      )
+      assertEquals(listOf("p1", "b2", "p1"), commute.items.map { it.book.id })
+      assertEquals("Andy Weir", commute.items[1].book.author)
+      assertEquals(1, playlists.totalItems)
+    }
+
+  @Test
+  fun `empty playlist grouping skips the page query`() =
+    runBlocking {
+      coEvery { bookDao.countRaw(any()) } returns 0
+
+      val playlists = repository.fetchPlaylistsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null)
+
+      assertTrue(playlists.items.isEmpty())
+      coVerify(exactly = 0) { bookDao.fetchPlaylistGroupEntries(any()) }
+    }
+
+  @Test
+  fun `playlist grouping hides completed books only for library type`() =
+    runBlocking {
+      every { preferences.getHideCompleted() } returns true
+      val queries = mutableListOf<SupportSQLiteQuery>()
+      coEvery { bookDao.countRaw(capture(queries)) } returns 0
+
+      repository.fetchPlaylistsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = LibraryType.LIBRARY)
+      repository.fetchPlaylistsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = LibraryType.PODCAST)
+
+      assertTrue(queries[0].sql.contains("isFinished"))
+      assertFalse(queries[1].sql.contains("isFinished"))
+    }
+
+  @Test
+  fun `playlist grouping without cached members yields a playlist without rows`() =
+    runBlocking {
+      coEvery { bookDao.countRaw(any()) } returns 1
+      coEvery { bookDao.fetchPlaylistGroupEntries(any()) } returns listOf(PlaylistGroupEntry(id = "pl-1", name = "Commute"))
+      coEvery { bookDao.fetchPlaylistMemberEntries(any()) } returns emptyList()
+
+      val commute = repository.fetchPlaylistsGrouped(LIBRARY_ID, pageSize = 20, pageNumber = 0, libraryType = null).items.single()
+
+      assertTrue((commute as LibraryEntry.PlaylistEntry).items.isEmpty())
     }
 
   companion object {

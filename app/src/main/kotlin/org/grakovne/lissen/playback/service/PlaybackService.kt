@@ -14,8 +14,6 @@ import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,11 +22,11 @@ import org.grakovne.lissen.domain.BookFile
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.PlayingChapter
 import org.grakovne.lissen.domain.TimerOption
-import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
 import org.grakovne.lissen.playback.MediaLibrarySessionProvider
 import org.grakovne.lissen.playback.PlaybackCommand
 import org.grakovne.lissen.playback.PlaybackEvent
 import org.grakovne.lissen.playback.PlaybackEventBus
+import org.grakovne.lissen.playback.isInRestartWindow
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -42,9 +40,6 @@ class PlaybackService : MediaLibraryService() {
 
   @Inject
   lateinit var playbackSynchronizationService: PlaybackSynchronizationService
-
-  @Inject
-  lateinit var sharedPreferences: PlaybackPreferences
 
   @Inject
   lateinit var playbackTimer: PlaybackTimer
@@ -65,10 +60,9 @@ class PlaybackService : MediaLibraryService() {
     playerServiceScope.launch {
       playbackEventBus.commands.collect { command ->
         when (command) {
-          PlaybackCommand.PreparePlayback -> {
-            Timber.d("Command received: PREPARE_PLAYBACK")
-            val book = sharedPreferences.getPlayingItem()
-            book?.let { launch { preparePlayback(it) } }
+          is PlaybackCommand.PreparePlayback -> {
+            Timber.d("Command received: PREPARE_PLAYBACK bookId=${command.book.id}")
+            preparePlayback(command.book)
           }
 
           is PlaybackCommand.SetTimer -> {
@@ -98,8 +92,15 @@ class PlaybackService : MediaLibraryService() {
 
   private fun getSession(): MediaLibrarySession =
     when (val currentSession = session) {
-      null -> mediaLibrarySessionProvider.provideMediaLibrarySession(this).also { session = it }
-      else -> currentSession
+      null -> {
+        mediaLibrarySessionProvider
+          .provideMediaLibrarySession(this, playerServiceScope)
+          .also { session = it }
+      }
+
+      else -> {
+        currentSession
+      }
     }
 
   override fun onDestroy() {
@@ -120,31 +121,27 @@ class PlaybackService : MediaLibraryService() {
     exoPlayer.playWhenReady = false
 
     withContext(Dispatchers.IO) {
-      val prepareQueue =
-        async {
-          if (book.chapters.isEmpty()) {
-            Timber.w("Can't build playing queue: book has no chapters (bookId=${book.id})")
+      if (book.chapters.isEmpty()) {
+        Timber.w("Can't build playing queue: book has no chapters (bookId=${book.id})")
 
-            return@async
-          }
-
-          val itemsWithPosition = bookToChapterMediaItems(book)
-
-          withContext(Dispatchers.Main) {
-            exoPlayer.setMediaItems(itemsWithPosition.mediaItems)
-            exoPlayer.prepare()
-            exoPlayer.seekTo(itemsWithPosition.startIndex, itemsWithPosition.startPositionMs)
-          }
-        }
-
-      val prepareSession =
-        async {
+        withContext(Dispatchers.Main) {
           playbackSynchronizationService.startPlaybackSynchronization(book)
         }
+      } else {
+        val itemsWithPosition = bookToChapterMediaItems(book)
 
-      awaitAll(prepareSession, prepareQueue)
+        withContext(Dispatchers.Main) {
+          exoPlayer.setMediaItems(itemsWithPosition.mediaItems)
+          exoPlayer.prepare()
+          exoPlayer.seekTo(itemsWithPosition.startIndex, itemsWithPosition.startPositionMs)
 
-      playbackEventBus.emit(PlaybackEvent.PlaybackReady)
+          // same main task as the queue swap, so no player event combines the old queue with the new item
+          // after the seek, so it does not engage the item
+          playbackSynchronizationService.startPlaybackSynchronization(book)
+        }
+      }
+
+      playbackEventBus.emit(PlaybackEvent.PlaybackReady(book.id))
     }
   }
 
@@ -228,10 +225,7 @@ class PlaybackService : MediaLibraryService() {
           ?: ChapterPosition(0, 0.0)
 
       val negativeChapter = chapterIndex < 0
-      val lastMoments =
-        !negativeChapter &&
-          book.chapters.isNotEmpty() &&
-          (book.chapters.last().end - 5) < (book.progress?.currentTime ?: 0.0)
+      val lastMoments = !negativeChapter && book.isInRestartWindow(book.progress?.currentTime ?: 0.0)
 
       if (negativeChapter || lastMoments) {
         chapterIndex = 0
@@ -256,7 +250,7 @@ class PlaybackService : MediaLibraryService() {
                 .setArtist(book.title)
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
-                .setArtworkUri(ExternalCoverProvider.coverUri(book.id))
+                .setArtworkUri(ExternalCoverProvider.bookCoverUri(book.id))
                 .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
                 .setExtras(Bundle().apply { putLong(CHAPTER_START_MS, (chapter.start * 1000).toLong()) })
                 .build(),

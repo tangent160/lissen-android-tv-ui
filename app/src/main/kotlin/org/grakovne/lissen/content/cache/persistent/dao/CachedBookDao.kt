@@ -12,15 +12,19 @@ import androidx.sqlite.db.SupportSQLiteQuery
 import com.squareup.moshi.Types
 import kotlinx.coroutines.flow.Flow
 import org.grakovne.lissen.common.moshi
-import org.grakovne.lissen.content.cache.persistent.entity.AuthorEntry
 import org.grakovne.lissen.content.cache.persistent.entity.BookAuthorDto
 import org.grakovne.lissen.content.cache.persistent.entity.BookChapterEntity
 import org.grakovne.lissen.content.cache.persistent.entity.BookEntity
 import org.grakovne.lissen.content.cache.persistent.entity.BookFileEntity
+import org.grakovne.lissen.content.cache.persistent.entity.BookGenreEntity
+import org.grakovne.lissen.content.cache.persistent.entity.BookPlaylistEntity
 import org.grakovne.lissen.content.cache.persistent.entity.BookSeriesDto
 import org.grakovne.lissen.content.cache.persistent.entity.CachedBookEntity
 import org.grakovne.lissen.content.cache.persistent.entity.GroupedEntry
 import org.grakovne.lissen.content.cache.persistent.entity.MediaProgressEntity
+import org.grakovne.lissen.content.cache.persistent.entity.NameGroupEntry
+import org.grakovne.lissen.content.cache.persistent.entity.PlaylistGroupEntry
+import org.grakovne.lissen.content.cache.persistent.entity.PlaylistMemberEntry
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.PlayingChapter
 
@@ -74,7 +78,7 @@ interface CachedBookDao {
     val bookFiles =
       book
         .files
-        .map { file ->
+        .mapIndexed { index, file ->
           BookFileEntity(
             bookFileId = file.id,
             name = file.name,
@@ -82,18 +86,21 @@ interface CachedBookDao {
             mimeType = file.mimeType,
             bookId = book.id,
             size = file.size ?: 0,
+            fileIndex = index,
           )
         }
 
+    val cachedBook = fetchCachedBook(book.id)
+
     val cachedBookChapters =
-      fetchCachedBook(book.id)
+      cachedBook
         ?.chapters
         ?: emptyList()
 
     val bookChapters =
       book
         .chapters
-        .map { chapter ->
+        .mapIndexed { index, chapter ->
           val fetched = fetchedChapters.any { it.id == chapter.id }
           val exists = cachedBookChapters.any { it.bookChapterId == chapter.id && it.isCached }
           val dropped = droppedChapters.any { it.id == chapter.id }
@@ -112,8 +119,33 @@ interface CachedBookDao {
             title = chapter.title,
             bookId = book.id,
             isCached = cached,
+            chapterIndex = index,
+            publishedAt = chapter.publishedAt,
+            season = chapter.season,
+            episode = chapter.episode,
+            fileName = chapter.fileName,
           )
         }
+
+    val bookGenres =
+      book
+        .genres
+        .distinct()
+        .map { BookGenreEntity(bookId = book.id, genre = it) }
+
+    val bookPlaylists =
+      book
+        .playlists
+        ?.map {
+          BookPlaylistEntity(
+            bookId = book.id,
+            playlistId = it.id,
+            playlistName = it.name,
+            episodeId = it.episodeId,
+            position = it.position,
+          )
+        }
+        ?: cachedBook?.playlists.orEmpty()
 
     val mediaProgress =
       book
@@ -128,8 +160,14 @@ interface CachedBookDao {
         }
 
     upsertBook(bookEntity)
+    deleteBookFiles(book.id)
     upsertBookFiles(bookFiles)
+    deleteBookChapters(book.id)
     upsertBookChapters(bookChapters)
+    deleteBookGenres(book.id)
+    upsertBookGenres(bookGenres)
+    deleteBookPlaylists(book.id)
+    upsertBookPlaylists(bookPlaylists)
     mediaProgress?.let { upsertMediaProgress(it) }
   }
 
@@ -141,7 +179,13 @@ interface CachedBookDao {
   suspend fun fetchGroupedEntries(query: SupportSQLiteQuery): List<GroupedEntry>
 
   @RawQuery
-  suspend fun fetchAuthorEntries(query: SupportSQLiteQuery): List<AuthorEntry>
+  suspend fun fetchNameGroupEntries(query: SupportSQLiteQuery): List<NameGroupEntry>
+
+  @RawQuery
+  suspend fun fetchPlaylistGroupEntries(query: SupportSQLiteQuery): List<PlaylistGroupEntry>
+
+  @RawQuery
+  suspend fun fetchPlaylistMemberEntries(query: SupportSQLiteQuery): List<PlaylistMemberEntry>
 
   @RawQuery
   suspend fun countRaw(query: SupportSQLiteQuery): Int
@@ -160,8 +204,8 @@ interface CachedBookDao {
   @RewriteQueriesToDropUnusedColumns
   @Query(
     """
-        SELECT * FROM detailed_books 
-        INNER JOIN media_progress ON detailed_books.id = media_progress.bookId WHERE (libraryId IS NULL OR libraryId = :libraryId) 
+        SELECT * FROM detailed_books
+        INNER JOIN media_progress ON detailed_books.id = media_progress.bookId WHERE (libraryId IS NULL OR libraryId = :libraryId)
         ORDER BY media_progress.lastUpdate DESC
         LIMIT 10
     """,
@@ -242,11 +286,29 @@ interface CachedBookDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertBook(book: BookEntity)
 
+  @Query("DELETE FROM book_files WHERE bookId = :bookId")
+  suspend fun deleteBookFiles(bookId: String)
+
+  @Query("DELETE FROM book_chapters WHERE bookId = :bookId")
+  suspend fun deleteBookChapters(bookId: String)
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertBookFiles(files: List<BookFileEntity>)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertBookChapters(chapters: List<BookChapterEntity>)
+
+  @Query("DELETE FROM book_genres WHERE bookId = :bookId")
+  suspend fun deleteBookGenres(bookId: String)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertBookGenres(genres: List<BookGenreEntity>)
+
+  @Query("DELETE FROM book_playlists WHERE bookId = :bookId")
+  suspend fun deleteBookPlaylists(bookId: String)
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertBookPlaylists(playlists: List<BookPlaylistEntity>)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertMediaProgress(progress: MediaProgressEntity)
@@ -265,6 +327,18 @@ interface CachedBookDao {
   @Transaction
   @Query("DELETE FROM media_progress WHERE bookId = :bookId")
   suspend fun deleteMediaProgress(bookId: String)
+
+  @Transaction
+  suspend fun dropCache() {
+    dropMediaProgress()
+    dropDetailedBooks()
+  }
+
+  @Query("DELETE FROM media_progress")
+  suspend fun dropMediaProgress()
+
+  @Query("DELETE FROM detailed_books")
+  suspend fun dropDetailedBooks()
 
   companion object {
     val type = Types.newParameterizedType(List::class.java, BookSeriesDto::class.java)

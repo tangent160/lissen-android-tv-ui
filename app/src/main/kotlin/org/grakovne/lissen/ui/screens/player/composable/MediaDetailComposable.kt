@@ -48,7 +48,6 @@ import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.ui.screens.player.InfoRow
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,12 +55,11 @@ fun MediaDetailComposable(
   playingBook: DetailedItem?,
   onDismissRequest: () -> Unit,
   playingViewModel: PlayerViewModel,
-  settingsViewModel: SettingsViewModel,
+  libraryType: LibraryType,
   navController: AppNavigationService,
 ) {
   val totalPosition by playingViewModel.totalPosition.collectAsState()
   val totalDuration = playingBook?.chapters?.sumOf { it.duration }
-  val preferredLibrary by settingsViewModel.preferredLibrary.collectAsState()
 
   LissenModalBottomSheet(
     onDismissRequest = onDismissRequest,
@@ -161,7 +159,7 @@ fun MediaDetailComposable(
             )
           }
 
-        if (preferredLibrary?.type == LibraryType.LIBRARY) {
+        if (libraryType == LibraryType.LIBRARY) {
           totalDuration?.let {
             InfoRow(
               icon = Icons.Filled.AvTimer,
@@ -200,7 +198,7 @@ fun MediaDetailComposable(
           }
       }
 
-      if (null != totalDuration && preferredLibrary?.type == LibraryType.LIBRARY) {
+      if (null != totalDuration && libraryType == LibraryType.LIBRARY) {
         Box(
           modifier =
             Modifier

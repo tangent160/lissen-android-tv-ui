@@ -20,19 +20,18 @@ class AudiobookshelfChannelProvider
     private val audiobookshelfAuthService: AudiobookshelfAuthService,
     private val sharedPreferences: LibraryPreferences,
   ) : ChannelProvider {
-    override fun provideMediaChannel(): MediaChannel {
-      val libraryType =
-        sharedPreferences
-          .getPreferredLibrary()
-          ?.type
-          ?: LibraryType.UNKNOWN
+    override fun provideMediaChannel(): MediaChannel = provideMediaChannel(activeLibraryType())
 
-      return when (libraryType) {
+    fun provideMediaChannel(libraryType: LibraryType?): MediaChannel =
+      when (resolveLibraryType(libraryType)) {
         LibraryType.LIBRARY -> libraryAudiobookshelfChannel
         LibraryType.PODCAST -> podcastAudiobookshelfChannel
-        LibraryType.UNKNOWN -> libraryAudiobookshelfChannel
       }
-    }
 
     override fun provideChannelAuth(): ChannelAuthService = audiobookshelfAuthService
+
+    /** An item without a library type belongs to the active library. */
+    fun resolveLibraryType(libraryType: LibraryType?): LibraryType = libraryType ?: activeLibraryType()
+
+    private fun activeLibraryType(): LibraryType = sharedPreferences.getPreferredLibraryType()
   }

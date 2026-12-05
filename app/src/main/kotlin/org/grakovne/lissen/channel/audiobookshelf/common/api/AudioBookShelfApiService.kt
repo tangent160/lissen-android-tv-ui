@@ -30,45 +30,53 @@ class AudioBookShelfApiService
     private val connection: ConnectionPreferences,
     private val requestHeadersProvider: RequestHeadersProvider,
     private val loginResponseConverter: LoginResponseConverter,
+    private val conditionalCache: ConditionalCache,
   ) {
     private var cachedConfig: ClientConfig? = null
     private var clientCache: ChannelClients? = null
 
-    internal var clientFactory: () -> ChannelClients? = ::createClients
+    internal var clientFactory: (Host?) -> ChannelClients? = ::createClients
 
     private val mutex = Mutex()
 
-    suspend fun <T> makeRequest(apiCall: suspend (client: AudiobookshelfApiClient) -> Response<T>): OperationResult<T> {
+    suspend fun <T> makeRequest(apiCall: suspend (client: AudiobookshelfApiClient) -> Response<T>): OperationResult<T> =
+      executeWithRetry(
+        networkError = { OperationResult.Error(OperationError.NetworkError) },
+        call = { client -> safeApiCall(connection, conditionalCache) { apiCall.invoke(client) } },
+      )
+
+    private suspend fun <R> executeWithRetry(
+      networkError: () -> R,
+      call: suspend (client: AudiobookshelfApiClient) -> R,
+    ): R {
       val accessToken = session.getAccessToken()
 
-      val callResult =
+      val result =
         getClientInstance()
-          ?.let { safeApiCall(connection) { apiCall.invoke(it) } }
-          ?: return OperationResult.Error(OperationError.NetworkError)
+          ?.let { call.invoke(it) }
+          ?: return networkError()
 
-      return when (callResult) {
-        is OperationResult.Error<*> -> {
-          when (callResult.code) {
-            OperationError.Unauthorized -> {
-              Timber.d("Request returned 401, refreshing token and retrying")
-              refreshToken(accessToken)
-
-              getClientInstance()
-                ?.let { safeApiCall(connection) { apiCall.invoke(it) } }
-                ?: OperationResult.Error(OperationError.NetworkError)
-            }
-
-            else -> {
-              callResult
-            }
-          }
-        }
-
-        is OperationResult.Success<*> -> {
-          callResult
-        }
+      if (failureCode(result) == OperationError.NetworkError) {
+        hostProvider.invalidateInternalHost()
       }
+
+      if (failureCode(result) == OperationError.Unauthorized) {
+        Timber.d("Request returned 401, refreshing token and retrying")
+        refreshToken(accessToken)
+
+        return getClientInstance()
+          ?.let { call.invoke(it) }
+          ?: networkError()
+      }
+
+      return result
     }
+
+    private fun <R> failureCode(result: R): OperationError? =
+      when (result) {
+        is OperationResult.Error<*> -> result.code
+        else -> null
+      }
 
     private suspend fun refreshToken(usedAccessToken: String?) {
       mutex.withLock {
@@ -81,7 +89,7 @@ class AudioBookShelfApiService
 
         val refreshResult =
           getClientInstance()
-            ?.let { safeApiCall(connection) { it.refreshToken(currentToken) } }
+            ?.let { safeApiCall(connection, conditionalCache) { it.refreshToken(currentToken) } }
             ?.map { loginResponseConverter.apply(it) }
             ?: return
 
@@ -105,14 +113,14 @@ class AudioBookShelfApiService
       }
     }
 
-    fun provideHttpClient(): OkHttpClient? = getClients()?.http
+    suspend fun provideHttpClient(): OkHttpClient? = getClients()?.http
 
-    private fun getClientInstance(): AudiobookshelfApiClient? = getClients()?.api
+    private suspend fun getClientInstance(): AudiobookshelfApiClient? = getClients()?.api
 
-    private fun getClients(): ChannelClients? {
+    private suspend fun getClients(): ChannelClients? {
       val config =
         ClientConfig(
-          host = hostProvider.provideHost(),
+          host = hostProvider.resolveHost(),
           headers = requestHeadersProvider.fetchRequestHeaders().map { it.name to it.value },
           bypassSsl = connection.getSslBypass(),
           clientCertAlias = connection.getClientCertAlias(),
@@ -123,7 +131,7 @@ class AudioBookShelfApiService
           ?.takeIf { config == cachedConfig }
           ?.let { return it }
 
-        return clientFactory()
+        return clientFactory(config.host)
           ?.also {
             clientCache = it
             cachedConfig = config
@@ -131,8 +139,8 @@ class AudioBookShelfApiService
       }
     }
 
-    private fun createClients(): ChannelClients? {
-      val host = hostProvider.provideHost()?.url
+    private fun createClients(resolvedHost: Host?): ChannelClients? {
+      val host = resolvedHost?.url
       val headers = requestHeadersProvider.fetchRequestHeaders()
 
       if (host.isNullOrBlank()) {
@@ -146,6 +154,7 @@ class AudioBookShelfApiService
           connection = connection,
           requestHeaders = headers,
           context = context,
+          interceptors = listOf(ConditionalCacheInterceptor(conditionalCache)),
         )
 
       val api =

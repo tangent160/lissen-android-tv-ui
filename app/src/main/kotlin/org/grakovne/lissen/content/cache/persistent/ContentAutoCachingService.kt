@@ -82,13 +82,14 @@ class ContentAutoCachingService
       val currentTotalPosition = mediaRepository.totalPosition.value
 
       val playingItemLibraryType =
-        mediaProvider
-          .providePreferredChannel()
-          .fetchLibraries()
-          .fold(
-            onSuccess = { libraries -> libraries.find { it.id == playingMediaItem.libraryId }?.type },
-            onFailure = { null },
-          ) ?: return null
+        playingMediaItem.libraryType
+          ?: mediaProvider
+            .providePreferredChannel()
+            .fetchLibraries()
+            .fold(
+              onSuccess = { libraries -> libraries.find { it.id == playingMediaItem.libraryId }?.type },
+              onFailure = { null },
+            ) ?: return null
 
       val requestedLibraryType =
         downloadPreferences
@@ -112,6 +113,7 @@ class ContentAutoCachingService
             itemId = playingMediaItem.id,
             options = playbackCacheOption,
             currentPosition = currentTotalPosition,
+            libraryType = playingItemLibraryType,
           )
 
         val intent =
@@ -121,7 +123,10 @@ class ContentAutoCachingService
           }
 
         Timber.d("Auto-cache triggered for ${playingMediaItem.id}: option=$playbackCacheOption, position=${currentTotalPosition.toInt()}s")
-        context.startForegroundService(intent)
+
+        if (ContentCachingService.requestStart(context, intent).not()) {
+          Timber.w("Caching service is unavailable, skipping auto-cache for ${playingMediaItem.id}")
+        }
         return null
       }
 

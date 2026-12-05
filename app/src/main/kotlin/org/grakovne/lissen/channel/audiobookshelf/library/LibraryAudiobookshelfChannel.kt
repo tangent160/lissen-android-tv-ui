@@ -9,22 +9,32 @@ import kotlinx.coroutines.sync.withPermit
 import org.grakovne.lissen.channel.audiobookshelf.AudiobookshelfHostProvider
 import org.grakovne.lissen.channel.audiobookshelf.common.AudiobookshelfChannel
 import org.grakovne.lissen.channel.audiobookshelf.common.api.AudioBookshelfRepository
+import org.grakovne.lissen.channel.audiobookshelf.common.api.encodeLibraryFilter
 import org.grakovne.lissen.channel.audiobookshelf.common.api.library.AudioBookshelfLibrarySyncService
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.BookmarkItemResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.BookmarksResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.ConnectionInfoResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryAuthorsResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryListResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryNarratorsResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryPageResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryPlaylistsResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryStatsResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LocalSessionSyncResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.OfflineSessionRequestConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.PlaybackSessionResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.RecentListeningResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.converter.BookResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibraryFilteringRequestConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibraryOrderingRequestConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibrarySearchItemsConverter
+import org.grakovne.lissen.channel.common.LibraryFilters
 import org.grakovne.lissen.channel.common.OperationResult
 import org.grakovne.lissen.channel.common.OperationResult.Success
 import org.grakovne.lissen.common.LibraryGrouping
+import org.grakovne.lissen.common.LibraryOrderingConfiguration
+import org.grakovne.lissen.common.supportsHideCompleted
 import org.grakovne.lissen.domain.Book
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.LibraryEntry
@@ -45,16 +55,22 @@ class LibraryAudiobookshelfChannel
     preferences: LibraryPreferences,
     syncService: AudioBookshelfLibrarySyncService,
     sessionResponseConverter: PlaybackSessionResponseConverter,
+    libraryListResponseConverter: LibraryListResponseConverter,
     libraryResponseConverter: LibraryResponseConverter,
     connectionInfoResponseConverter: ConnectionInfoResponseConverter,
     bookmarksResponseConverter: BookmarksResponseConverter,
     bookmarkItemResponseConverter: BookmarkItemResponseConverter,
+    offlineSessionRequestConverter: OfflineSessionRequestConverter,
+    localSessionSyncResponseConverter: LocalSessionSyncResponseConverter,
     private val libraryOrderingRequestConverter: LibraryOrderingRequestConverter,
     private val libraryFilteringRequestConverter: LibraryFilteringRequestConverter,
     private val libraryPageResponseConverter: LibraryPageResponseConverter,
     private val libraryAuthorsResponseConverter: LibraryAuthorsResponseConverter,
+    private val libraryStatsResponseConverter: LibraryStatsResponseConverter,
+    private val libraryNarratorsResponseConverter: LibraryNarratorsResponseConverter,
     private val bookResponseConverter: BookResponseConverter,
     private val librarySearchItemsConverter: LibrarySearchItemsConverter,
+    libraryPlaylistsResponseConverter: LibraryPlaylistsResponseConverter,
   ) : AudiobookshelfChannel(
       hostProvider = hostProvider,
       dataRepository = repository,
@@ -62,10 +78,14 @@ class LibraryAudiobookshelfChannel
       sessionResponseConverter = sessionResponseConverter,
       preferences = preferences,
       syncService = syncService,
-      libraryResponseConverter = libraryResponseConverter,
+      libraryListResponseConverter = libraryListResponseConverter,
       connectionInfoResponseConverter = connectionInfoResponseConverter,
       bookmarksResponseConverter = bookmarksResponseConverter,
       bookmarkItemResponseConverter = bookmarkItemResponseConverter,
+      offlineSessionRequestConverter = offlineSessionRequestConverter,
+      localSessionSyncResponseConverter = localSessionSyncResponseConverter,
+      libraryResponseConverter = libraryResponseConverter,
+      libraryPlaylistsResponseConverter = libraryPlaylistsResponseConverter,
     ) {
     private val concurrentFetchSemaphore = Semaphore(MAX_CONCURRENT_FETCH)
 
@@ -75,9 +95,21 @@ class LibraryAudiobookshelfChannel
       libraryId: String,
       pageSize: Int,
       pageNumber: Int,
+      extraFilter: Pair<String, String>?,
+      ordering: LibraryOrderingConfiguration?,
     ): OperationResult<PagedItems<Book>> {
-      val (option, direction) = libraryOrderingRequestConverter.apply(preferences.getLibraryOrdering())
-      val filter = libraryFilteringRequestConverter.apply(preferences)
+      val (option, direction) =
+        if (extraFilter?.first == LibraryFilters.SERIES) {
+          "sequence" to "0"
+        } else {
+          libraryOrderingRequestConverter.apply(ordering ?: preferences.getLibraryOrdering())
+        }
+      val filter =
+        if (extraFilter != null) {
+          encodeLibraryFilter(extraFilter.first, extraFilter.second)
+        } else {
+          libraryFilteringRequestConverter.apply(preferences)
+        }
 
       return dataRepository
         .fetchLibraryItems(
@@ -106,9 +138,25 @@ class LibraryAudiobookshelfChannel
             ).map { libraryAuthorsResponseConverter.apply(it) }
         }
 
+        LibraryGrouping.GENRE -> {
+          dataRepository
+            .fetchLibraryStats(libraryId)
+            .map { libraryStatsResponseConverter.apply(it, pageSize, pageNumber) }
+        }
+
+        LibraryGrouping.NARRATOR -> {
+          dataRepository
+            .fetchLibraryNarrators(libraryId)
+            .map { libraryNarratorsResponseConverter.apply(it, pageSize, pageNumber) }
+        }
+
+        LibraryGrouping.PLAYLIST -> {
+          fetchPlaylists(libraryId = libraryId, pageSize = pageSize, pageNumber = pageNumber)
+        }
+
         else -> {
           val (option, direction) = libraryOrderingRequestConverter.apply(preferences.getLibraryOrdering())
-          val filter = libraryFilteringRequestConverter.apply(preferences)
+          val filter = libraryFilteringRequestConverter.apply(preferences).takeIf { libraryGrouping.supportsHideCompleted() }
 
           dataRepository
             .fetchLibraryItems(
@@ -151,6 +199,48 @@ class LibraryAudiobookshelfChannel
             else -> fetchAllSeriesItems(libraryId, seriesId, page + 1, books)
           }
         }
+
+    override suspend fun fetchGenreBooks(
+      libraryId: String,
+      genre: String,
+    ): OperationResult<List<Book>> =
+      concurrentFetchSemaphore.withPermit {
+        fetchAllGroupBooks(libraryId = libraryId, groupFilter = encodeLibraryFilter(LibraryFilters.GENRES, genre))
+      }
+
+    override suspend fun fetchNarratorBooks(
+      libraryId: String,
+      narrator: String,
+    ): OperationResult<List<Book>> =
+      concurrentFetchSemaphore.withPermit {
+        fetchAllGroupBooks(libraryId = libraryId, groupFilter = encodeLibraryFilter(LibraryFilters.NARRATORS, narrator))
+      }
+
+    private suspend fun fetchAllGroupBooks(
+      libraryId: String,
+      groupFilter: String,
+      page: Int = 0,
+      acc: List<Book> = emptyList(),
+    ): OperationResult<List<Book>> {
+      val (option, direction) = libraryOrderingRequestConverter.apply(preferences.getLibraryOrdering())
+
+      return dataRepository
+        .fetchLibraryItems(
+          libraryId = libraryId,
+          pageSize = GROUP_BOOKS_PAGE_SIZE,
+          pageNumber = page,
+          sort = option,
+          direction = direction,
+          filter = groupFilter,
+        ).flatMap { response ->
+          val books = acc + libraryPageResponseConverter.apply(response).items
+
+          when {
+            response.results.isEmpty() || books.size >= response.total -> Success(books)
+            else -> fetchAllGroupBooks(libraryId, groupFilter, page + 1, books)
+          }
+        }
+    }
 
     override suspend fun fetchAuthorBooks(
       libraryId: String,
@@ -279,12 +369,10 @@ class LibraryAudiobookshelfChannel
 
         book.await().foldAsync(
           onSuccess = { item ->
-            bookProgress
-              .await()
-              .fold(
-                onSuccess = { Success(bookResponseConverter.apply(item, it)) },
-                onFailure = { Success(bookResponseConverter.apply(item, null)) },
-              )
+            val progress = bookProgress.await().fold(onSuccess = { it }, onFailure = { null })
+            val playlists = fetchItemPlaylists(libraryId = item.libraryId, itemId = item.id)
+
+            Success(bookResponseConverter.apply(item, progress).copy(playlists = playlists))
           },
           onFailure = { OperationResult.Error(it.code) },
         )
@@ -292,6 +380,7 @@ class LibraryAudiobookshelfChannel
 
     companion object {
       private const val SERIES_PAGE_SIZE = 20
+      private const val GROUP_BOOKS_PAGE_SIZE = 20
       private const val MAX_CONCURRENT_FETCH = 3
     }
   }

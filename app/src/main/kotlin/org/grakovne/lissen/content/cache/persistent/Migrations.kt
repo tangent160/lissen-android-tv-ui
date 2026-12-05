@@ -195,7 +195,7 @@ val MIGRATION_10_11 =
         INSERT INTO detailed_books_new (
             id, title, author, duration, abstract, subtitle, year, libraryId, publisher, seriesJson, createdAt
         )
-        SELECT 
+        SELECT
             id, title, author, duration, abstract, subtitle, year, libraryId, publisher, seriesJson, $now
         FROM detailed_books
         """.trimIndent(),
@@ -235,7 +235,7 @@ val MIGRATION_11_12 =
         INSERT INTO detailed_books_new (
             id, title, author, duration, abstract, subtitle, year, libraryId, publisher, seriesJson, createdAt, updatedAt
         )
-        SELECT 
+        SELECT
             id, title, author, duration, abstract, subtitle, year, libraryId, publisher, seriesJson, createdAt, $now
         FROM detailed_books
         """.trimIndent(),
@@ -377,5 +377,121 @@ val MIGRATION_20_21 =
     override fun migrate(db: SupportSQLiteDatabase) {
       db.execSQL("CREATE INDEX IF NOT EXISTS index_detailed_books_libraryId ON detailed_books(libraryId)")
       db.execSQL("CREATE INDEX IF NOT EXISTS index_detailed_books_seriesId ON detailed_books(seriesId)")
+    }
+  }
+
+val MIGRATION_21_22 =
+  object : Migration(21, 22) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        DELETE FROM book_chapters
+        WHERE id NOT IN (
+          SELECT MAX(id) FROM book_chapters GROUP BY bookId, bookChapterId
+        )
+        """.trimIndent(),
+      )
+      db.execSQL(
+        """
+        DELETE FROM book_files
+        WHERE id NOT IN (
+          SELECT MAX(id) FROM book_files GROUP BY bookId, bookFileId
+        )
+        """.trimIndent(),
+      )
+
+      db.execSQL("ALTER TABLE book_chapters ADD COLUMN chapterIndex INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE book_chapters ADD COLUMN publishedAt INTEGER")
+      db.execSQL("ALTER TABLE book_chapters ADD COLUMN season TEXT")
+      db.execSQL("ALTER TABLE book_chapters ADD COLUMN episode TEXT")
+      db.execSQL("ALTER TABLE book_chapters ADD COLUMN fileName TEXT")
+      db.execSQL("ALTER TABLE book_files ADD COLUMN fileIndex INTEGER NOT NULL DEFAULT 0")
+
+      db.execSQL(
+        """
+        UPDATE book_chapters SET chapterIndex = (
+          SELECT COUNT(*) FROM book_chapters other
+          WHERE other.bookId = book_chapters.bookId AND other.id < book_chapters.id
+        )
+        """.trimIndent(),
+      )
+      db.execSQL(
+        """
+        UPDATE book_files SET fileIndex = (
+          SELECT COUNT(*) FROM book_files other
+          WHERE other.bookId = book_files.bookId AND other.id < book_files.id
+        )
+        """.trimIndent(),
+      )
+    }
+  }
+
+val MIGRATION_22_23 =
+  object : Migration(22, 23) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE offline_playback_session (
+            id TEXT NOT NULL PRIMARY KEY,
+            libraryItemId TEXT NOT NULL,
+            episodeId TEXT,
+            libraryType TEXT NOT NULL,
+            displayTitle TEXT NOT NULL,
+            displayAuthor TEXT,
+            duration REAL NOT NULL,
+            startTime REAL NOT NULL,
+            currentTime REAL NOT NULL,
+            timeListening REAL NOT NULL,
+            startedAt INTEGER NOT NULL,
+            updatedAt INTEGER NOT NULL
+        )
+        """.trimIndent(),
+      )
+    }
+  }
+
+val MIGRATION_23_24 =
+  object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("UPDATE libraries SET type = 'LIBRARY' WHERE type = 'UNKNOWN'")
+      db.execSQL("UPDATE offline_playback_session SET libraryType = 'LIBRARY' WHERE libraryType = 'UNKNOWN'")
+    }
+  }
+
+val MIGRATION_24_25 =
+  object : Migration(24, 25) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS book_genres (
+            bookId TEXT NOT NULL,
+            genre TEXT NOT NULL,
+            PRIMARY KEY(bookId, genre),
+            FOREIGN KEY(bookId) REFERENCES detailed_books(id) ON UPDATE NO ACTION ON DELETE CASCADE
+        )
+        """.trimIndent(),
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS index_book_genres_genre ON book_genres (genre)")
+    }
+  }
+
+val MIGRATION_25_26 =
+  object : Migration(25, 26) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL(
+        """
+        CREATE TABLE IF NOT EXISTS book_playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            bookId TEXT NOT NULL,
+            playlistId TEXT NOT NULL,
+            playlistName TEXT NOT NULL,
+            episodeId TEXT,
+            position INTEGER NOT NULL,
+            FOREIGN KEY(bookId) REFERENCES detailed_books(id) ON UPDATE NO ACTION ON DELETE CASCADE
+        )
+        """.trimIndent(),
+      )
+      db.execSQL("CREATE INDEX IF NOT EXISTS index_book_playlists_bookId ON book_playlists (bookId)")
+      db.execSQL("CREATE INDEX IF NOT EXISTS index_book_playlists_playlistId ON book_playlists (playlistId)")
     }
   }

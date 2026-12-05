@@ -5,20 +5,21 @@ import androidx.core.net.toFile
 import org.grakovne.lissen.channel.common.OperationError
 import org.grakovne.lissen.channel.common.OperationResult
 import org.grakovne.lissen.common.LibraryGrouping
+import org.grakovne.lissen.common.effectiveIn
 import org.grakovne.lissen.content.cache.persistent.api.CachedBookRepository
 import org.grakovne.lissen.content.cache.persistent.api.CachedBookmarkRepository
 import org.grakovne.lissen.content.cache.persistent.api.CachedLibraryRepository
+import org.grakovne.lissen.content.cache.persistent.api.OfflineSessionRepository
 import org.grakovne.lissen.domain.Book
 import org.grakovne.lissen.domain.Bookmark
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.Library
 import org.grakovne.lissen.domain.LibraryEntry
-import org.grakovne.lissen.domain.MediaProgress
+import org.grakovne.lissen.domain.LibraryType
 import org.grakovne.lissen.domain.PagedItems
 import org.grakovne.lissen.domain.PlaybackProgress
 import org.grakovne.lissen.domain.RecentBook
 import org.grakovne.lissen.domain.asLibraryEntries
-import org.grakovne.lissen.playback.service.calculateChapterIndex
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,6 +31,7 @@ class LocalCacheRepository
     private val cachedBookRepository: CachedBookRepository,
     private val cachedLibraryRepository: CachedLibraryRepository,
     private val cachedBookmarkRepository: CachedBookmarkRepository,
+    private val offlineSessionRepository: OfflineSessionRepository,
   ) {
     fun provideFileUri(
       libraryItemId: String,
@@ -39,10 +41,6 @@ class LocalCacheRepository
         .provideFileUri(libraryItemId, fileId)
         .takeIf { it.toFile().exists() }
 
-    /**
-     * For the local cache we're avoiding to create intermediary entity like Session and using BookId
-     * as a Playback Session Key
-     */
     suspend fun syncProgress(
       detailedItem: DetailedItem,
       progress: PlaybackProgress,
@@ -50,6 +48,24 @@ class LocalCacheRepository
       cachedBookRepository.syncProgress(detailedItem, progress)
       return OperationResult.Success(Unit)
     }
+
+    suspend fun recordOfflineSession(
+      sessionId: String,
+      detailedItem: DetailedItem,
+      libraryType: LibraryType,
+      chapterIndex: Int,
+      progress: PlaybackProgress,
+      timeListened: Double,
+    ) = offlineSessionRepository.record(
+      sessionId = sessionId,
+      item = detailedItem,
+      libraryType = libraryType,
+      chapterIndex = chapterIndex,
+      progress = progress,
+      timeListened = timeListened,
+    )
+
+    suspend fun dropAllOfflineSessions() = offlineSessionRepository.dropAll()
 
     fun fetchBookCover(bookId: String): OperationResult<File> {
       val coverFile = cachedBookRepository.provideBookCover(bookId)
@@ -100,19 +116,26 @@ class LocalCacheRepository
       libraryId: String,
       pageSize: Int,
       pageNumber: Int,
+      extraFilter: Pair<String, String>? = null,
     ): OperationResult<PagedItems<Book>> {
       val libraryType = cachedLibraryRepository.fetchLibraryType(libraryId)
 
       val books =
         cachedBookRepository
-          .fetchBooks(pageNumber = pageNumber, pageSize = pageSize, libraryId = libraryId, libraryType = libraryType)
+          .fetchBooks(
+            pageNumber = pageNumber,
+            pageSize = pageSize,
+            libraryId = libraryId,
+            libraryType = libraryType,
+            extraFilter = extraFilter,
+          )
 
       return OperationResult
         .Success(
           PagedItems(
             items = books,
             currentPage = pageNumber,
-            totalItems = cachedBookRepository.countBooks(libraryId, libraryType),
+            totalItems = cachedBookRepository.countBooks(libraryId, libraryType, extraFilter),
           ),
         )
     }
@@ -122,8 +145,10 @@ class LocalCacheRepository
       pageSize: Int,
       pageNumber: Int,
       libraryGrouping: LibraryGrouping,
-    ): OperationResult<PagedItems<LibraryEntry>> =
-      when (libraryGrouping) {
+    ): OperationResult<PagedItems<LibraryEntry>> {
+      val libraryType = cachedLibraryRepository.fetchLibraryType(libraryId)
+
+      return when (libraryGrouping.effectiveIn(libraryType)) {
         LibraryGrouping.NONE -> {
           fetchBooks(libraryId = libraryId, pageSize = pageSize, pageNumber = pageNumber)
             .map { it.asLibraryEntries() }
@@ -135,7 +160,7 @@ class LocalCacheRepository
               libraryId = libraryId,
               pageSize = pageSize,
               pageNumber = pageNumber,
-              libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
+              libraryType = libraryType,
             ).let { OperationResult.Success(it) }
         }
 
@@ -145,20 +170,53 @@ class LocalCacheRepository
               libraryId = libraryId,
               pageSize = pageSize,
               pageNumber = pageNumber,
-              libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
+              libraryType = libraryType,
+            ).let { OperationResult.Success(it) }
+        }
+
+        LibraryGrouping.GENRE -> {
+          cachedBookRepository
+            .fetchGenresGrouped(
+              libraryId = libraryId,
+              pageSize = pageSize,
+              pageNumber = pageNumber,
+              libraryType = libraryType,
+            ).let { OperationResult.Success(it) }
+        }
+
+        LibraryGrouping.NARRATOR -> {
+          cachedBookRepository
+            .fetchNarratorsGrouped(
+              libraryId = libraryId,
+              pageSize = pageSize,
+              pageNumber = pageNumber,
+              libraryType = libraryType,
+            ).let { OperationResult.Success(it) }
+        }
+
+        LibraryGrouping.PLAYLIST -> {
+          cachedBookRepository
+            .fetchPlaylistsGrouped(
+              libraryId = libraryId,
+              pageSize = pageSize,
+              pageNumber = pageNumber,
+              libraryType = libraryType,
             ).let { OperationResult.Success(it) }
         }
       }
+    }
 
     suspend fun fetchSeriesItems(
       libraryId: String,
       seriesId: String,
+      includeFinished: Boolean = false,
     ): OperationResult<List<Book>> =
       cachedBookRepository
         .fetchSeriesItems(
           libraryId = libraryId,
           seriesId = seriesId,
           libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
+          includeFinished = includeFinished,
         ).let { OperationResult.Success(it) }
 
     suspend fun fetchAuthorItems(
@@ -169,6 +227,28 @@ class LocalCacheRepository
         .fetchAuthorItems(
           libraryId = libraryId,
           authorId = authorId,
+          libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
+        ).let { OperationResult.Success(it) }
+
+    suspend fun fetchGenreItems(
+      libraryId: String,
+      genre: String,
+    ): OperationResult<List<Book>> =
+      cachedBookRepository
+        .fetchGenreItems(
+          libraryId = libraryId,
+          genre = genre,
+          libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
+        ).let { OperationResult.Success(it) }
+
+    suspend fun fetchNarratorItems(
+      libraryId: String,
+      narrator: String,
+    ): OperationResult<List<Book>> =
+      cachedBookRepository
+        .fetchNarratorItems(
+          libraryId = libraryId,
+          narrator = narrator,
           libraryType = cachedLibraryRepository.fetchLibraryType(libraryId),
         ).let { OperationResult.Success(it) }
 
@@ -185,6 +265,10 @@ class LocalCacheRepository
       cachedBookRepository
         .fetchMediaProgress(itemId)
 
+    suspend fun fetchFinishedBookIds(bookIds: List<String>): Set<String> =
+      cachedBookRepository
+        .fetchFinishedBookIds(bookIds)
+
     suspend fun fetchRecentListenedBooks(libraryId: String): OperationResult<List<RecentBook>> =
       cachedBookRepository
         .fetchRecentBooks(libraryId)
@@ -192,54 +276,7 @@ class LocalCacheRepository
 
     suspend fun fetchLatestUpdate(libraryId: String) = cachedBookRepository.fetchLatestUpdate(libraryId)
 
-    /**
-     * Fetches a detailed book item by its ID from the cached repository.
-     * If the book is not found in the cache, returns `null`.
-     *
-     * The method ensures that the book's playback position points to an available chapter:
-     * - If the current chapter is available, the cached book is returned as is.
-     * - If the current chapter is unavailable, the playback progress is adjusted to the first available chapter.
-     *
-     * @param bookId the unique identifier of the book to fetch.
-     * @return the detailed book item with updated playback progress if necessary,
-     *         or `null` if the book is not found in the cache.
-     */
-    suspend fun fetchBook(bookId: String): DetailedItem? {
-      val cachedBook =
-        cachedBookRepository
-          .fetchBook(bookId)
-          ?: return null
-
-      val cachedPosition =
-        cachedBook
-          .progress
-          ?.currentTime
-          ?: 0.0
-
-      val currentChapter = calculateChapterIndex(cachedBook, cachedPosition)
-
-      return when (currentChapter in cachedBook.chapters.indices && cachedBook.chapters[currentChapter].available) {
-        true -> {
-          cachedBook
-        }
-
-        false -> {
-          cachedBook
-            .copy(
-              progress =
-                MediaProgress(
-                  currentTime =
-                    cachedBook.chapters
-                      .firstOrNull { it.available }
-                      ?.start
-                      ?: return null,
-                  isFinished = false,
-                  lastUpdate = 946728000000, // 2000-01-01T12:00
-                ),
-            )
-        }
-      }
-    }
+    suspend fun fetchBook(bookId: String): DetailedItem? = cachedBookRepository.fetchBook(bookId)
 
     suspend fun fetchBookmarks(libraryItemId: String) =
       cachedBookmarkRepository

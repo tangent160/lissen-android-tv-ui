@@ -48,6 +48,7 @@ import org.grakovne.lissen.ui.theme.MediumBackground
 import org.grakovne.lissen.widget.bitmapFromFile
 import org.grakovne.lissen.widget.bitmapFromResource
 import org.grakovne.lissen.widget.safelyRun
+import org.grakovne.lissen.widget.safelyTogglePlayback
 import org.grakovne.lissen.widget.state.PlayerStateWidget.Companion.bookIdKey
 import timber.log.Timber
 import java.io.File
@@ -186,6 +187,7 @@ class PlayerStateWidget : GlanceAppWidget() {
                 actionParametersOf(bookIdKey to bookId),
               ),
             modifier = GlanceModifier.defaultWeight(),
+            contentDescription = context.getString(org.grakovne.lissen.R.string.a11y_previous_track),
           )
 
           StateWidgetControlButton(
@@ -197,6 +199,7 @@ class PlayerStateWidget : GlanceAppWidget() {
                 actionParametersOf(bookIdKey to bookId),
               ),
             modifier = GlanceModifier.defaultWeight(),
+            contentDescription = context.getString(org.grakovne.lissen.R.string.a11y_rewind),
           )
 
           StateWidgetControlButton(
@@ -213,6 +216,10 @@ class PlayerStateWidget : GlanceAppWidget() {
                 actionParametersOf(bookIdKey to bookId),
               ),
             modifier = GlanceModifier.defaultWeight(),
+            contentDescription =
+              context.getString(
+                if (isPlaying) org.grakovne.lissen.R.string.a11y_pause else org.grakovne.lissen.R.string.a11y_play,
+              ),
           )
 
           StateWidgetControlButton(
@@ -224,6 +231,7 @@ class PlayerStateWidget : GlanceAppWidget() {
                 actionParametersOf(bookIdKey to bookId),
               ),
             modifier = GlanceModifier.defaultWeight(),
+            contentDescription = context.getString(org.grakovne.lissen.R.string.a11y_fast_forward),
           )
 
           StateWidgetControlButton(
@@ -235,6 +243,7 @@ class PlayerStateWidget : GlanceAppWidget() {
                 actionParametersOf(bookIdKey to bookId),
               ),
             modifier = GlanceModifier.defaultWeight(),
+            contentDescription = context.getString(org.grakovne.lissen.R.string.a11y_next_track),
           )
         }
       }
@@ -267,10 +276,10 @@ class PlayToggleActionCallback : ActionCallback {
     glanceId: GlanceId,
     parameters: ActionParameters,
   ) {
-    safelyRun(
+    safelyTogglePlayback(
       playingItemId = parameters[bookIdKey] ?: return,
       context = context,
-    ) { it.togglePlayPause() }
+    )
   }
 }
 

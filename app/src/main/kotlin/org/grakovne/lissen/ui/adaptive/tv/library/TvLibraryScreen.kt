@@ -1,6 +1,7 @@
 package org.grakovne.lissen.ui.adaptive.tv.library
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -70,10 +72,11 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
 import org.grakovne.lissen.ui.adaptive.tv.sync.tvProgressSyncCoordinator
 import org.grakovne.lissen.ui.extensions.withMinimumTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
+import org.grakovne.lissen.ui.screens.library.refreshLibraryContent
 import org.grakovne.lissen.viewmodel.CachingModelView
+import org.grakovne.lissen.viewmodel.LibrarySettingsViewModel
 import org.grakovne.lissen.viewmodel.LibraryViewModel
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
 import timber.log.Timber
 
 /**
@@ -86,7 +89,7 @@ fun TvLibraryScreen(
   navController: AppNavigationService,
   libraryViewModel: LibraryViewModel = hiltViewModel(),
   playerViewModel: PlayerViewModel = hiltViewModel(),
-  settingsViewModel: SettingsViewModel = hiltViewModel(),
+  settingsViewModel: LibrarySettingsViewModel = hiltViewModel(),
   cachingModelView: CachingModelView = hiltViewModel(),
   imageLoader: ImageLoader,
   linkedSearchToken: String? = null,
@@ -99,6 +102,9 @@ fun TvLibraryScreen(
   val searchToken by libraryViewModel.searchToken.collectAsState()
   val preferredLibrary by settingsViewModel.preferredLibrary.collectAsState()
   val preparingError by playerViewModel.preparingError.collectAsState()
+  val groups by libraryViewModel.groups.collectAsState()
+  val forceCache by cachingModelView.forceCache.collectAsState(false)
+  var optionsVisible by remember { mutableStateOf(false) }
 
   var refreshing by remember { mutableStateOf(false) }
   var currentLibraryId by rememberSaveable { mutableStateOf("") }
@@ -114,7 +120,7 @@ fun TvLibraryScreen(
     if (refreshing) return
 
     coroutineScope.launch {
-      if (settingsViewModel.hasCredentials().not()) {
+      if (libraryViewModel.hasCredentials().not()) {
         navController.showLogin()
         return@launch
       }
@@ -132,9 +138,9 @@ fun TvLibraryScreen(
             withMinimumTime(500L) {
               listOf(
                 async { settingsViewModel.fetchLibraries() },
-                async { libraryViewModel.refreshLibrary() },
                 async { libraryViewModel.fetchRecentListening() },
               ).awaitAll()
+              library.refresh()
             }
           }
 
@@ -152,8 +158,22 @@ fun TvLibraryScreen(
     }
   }
 
+  // Reloads the grid after a library option changed, like the phone quick settings do.
+  fun reloadLibrary() {
+    libraryViewModel.resetGroupExpansion()
+    coroutineScope.launch {
+      refreshLibraryContent(
+        refreshPaging = library::refresh,
+        fetchLibraries = settingsViewModel::fetchLibraries,
+        fetchRecentListening = libraryViewModel::fetchRecentListening,
+      )
+    }
+  }
+
+  BackHandler(enabled = optionsVisible) { optionsVisible = false }
+
   LaunchedEffect(preparingError) {
-    if (preparingError) {
+    if (preparingError && cachingModelView.localCacheUsing().not()) {
       playerViewModel.clearPlayingBook()
     }
   }
@@ -176,19 +196,27 @@ fun TvLibraryScreen(
       cachingModelView.fetchLatestUpdate(currentLibraryId)?.let { it > localCacheUpdatedAt }
         ?: true
 
-    if (emptyContent || libraryChanged || orderingChanged || (localCacheUsing && localCacheUpdated)) {
-      libraryViewModel.refreshRecentListening()
-      libraryViewModel.refreshLibrary()
-
-      currentLibraryId = settingsViewModel.fetchPreferredLibraryId()
-      currentOrdering = settingsViewModel.fetchLibraryOrdering()
-      localCacheUpdatedAt = cachingModelView.fetchLatestUpdate(currentLibraryId) ?: 0L
+    if (libraryChanged) {
+      libraryViewModel.resetGroupExpansion()
     }
 
     playerViewModel.updatePlayingItem()
-    settingsViewModel.fetchLibraries()
 
-    if (settingsViewModel.hasCredentials().not()) {
+    if (emptyContent || libraryChanged || orderingChanged || (localCacheUsing && localCacheUpdated)) {
+      currentLibraryId = settingsViewModel.fetchPreferredLibraryId()
+      currentOrdering = settingsViewModel.fetchLibraryOrdering()
+      localCacheUpdatedAt = cachingModelView.fetchLatestUpdate(currentLibraryId) ?: 0L
+
+      refreshLibraryContent(
+        refreshPaging = library::refresh,
+        fetchLibraries = settingsViewModel::fetchLibraries,
+        fetchRecentListening = libraryViewModel::fetchRecentListening,
+      )
+    } else {
+      settingsViewModel.fetchLibraries()
+    }
+
+    if (libraryViewModel.hasCredentials().not()) {
       navController.showLogin()
     }
   }
@@ -204,10 +232,6 @@ fun TvLibraryScreen(
         LibraryType.PODCAST -> {
           libraryViewModel.fetchPreferredLibraryTitle()
             ?: context.getString(R.string.library_screen_podcast_title)
-        }
-
-        LibraryType.UNKNOWN -> {
-          ""
         }
       }
     }
@@ -278,6 +302,15 @@ fun TvLibraryScreen(
 
       Spacer(modifier = Modifier.width(8.dp))
 
+      IconButton(onClick = { optionsVisible = !optionsVisible }) {
+        Icon(
+          imageVector = Icons.Outlined.Tune,
+          contentDescription = stringResource(R.string.library_quick_settings_grouping_title),
+        )
+      }
+
+      Spacer(modifier = Modifier.width(8.dp))
+
       IconButton(onClick = { navController.showSettings() }) {
         Icon(
           imageVector = Icons.Outlined.Settings,
@@ -320,76 +353,91 @@ fun TvLibraryScreen(
 
     Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
-    LazyVerticalGrid(
-      columns = GridCells.Adaptive(TV_CARD_WIDTH),
-      horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
-      verticalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
-      contentPadding = PaddingValues(bottom = TV_OVERSCAN_VERTICAL),
-      modifier = Modifier.fillMaxSize(),
-    ) {
-      if (!searchRequested && recentBooks.isNotEmpty()) {
-        item(key = "recent_title", span = { GridItemSpan(maxLineSpan) }) {
-          TvSectionTitle(stringResource(R.string.library_screen_continue_listening_title))
-        }
+    Row(modifier = Modifier.fillMaxSize()) {
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(TV_CARD_WIDTH),
+        horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
+        verticalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
+        contentPadding = PaddingValues(bottom = TV_OVERSCAN_VERTICAL),
+        modifier = Modifier.weight(1f).fillMaxSize(),
+      ) {
+        if (!searchRequested && recentBooks.isNotEmpty()) {
+          item(key = "recent_title", span = { GridItemSpan(maxLineSpan) }) {
+            TvSectionTitle(stringResource(R.string.library_screen_continue_listening_title))
+          }
 
-        item(key = "recent_books", span = { GridItemSpan(maxLineSpan) }) {
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING)) {
-            items(recentBooks.size, key = { "recent_${recentBooks[it].id}" }) { index ->
-              val book = recentBooks[index]
+          item(key = "recent_books", span = { GridItemSpan(maxLineSpan) }) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING)) {
+              items(recentBooks.size, key = { "recent_${recentBooks[it].id}" }) { index ->
+                val book = recentBooks[index]
 
-              TvBookCard(
-                bookId = book.id,
-                title = book.title,
-                subtitle = book.author,
-                imageLoader = imageLoader,
-                onClick = { navController.showPlayer(book.id, book.title, book.subtitle) },
-              )
+                TvBookCard(
+                  bookId = book.id,
+                  title = book.title,
+                  subtitle = book.author,
+                  imageLoader = imageLoader,
+                  onClick = { navController.showPlayer(book.id, book.title, book.subtitle) },
+                )
+              }
+            }
+          }
+
+          item(key = "library_title", span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+              Spacer(modifier = Modifier.height(TV_CARD_SPACING))
+              TvSectionTitle(libraryTitle)
             }
           }
         }
 
-        item(key = "library_title", span = { GridItemSpan(maxLineSpan) }) {
-          Column {
-            Spacer(modifier = Modifier.height(TV_CARD_SPACING))
-            TvSectionTitle(libraryTitle)
+        // Indexed loop instead of items(count) so an expanded group can add its shelf right
+        // after its own card. peek() does not trigger paging loads.
+        for (index in 0 until library.itemCount) {
+          item(key = "library_item_$index") {
+            val entry = library[index] ?: return@item
+
+            TvLibraryEntryCard(
+              entry = entry,
+              imageLoader = imageLoader,
+              expanded = entry.groupKey() in groups.expanded,
+              onBookClick = { book -> navController.showPlayer(book.id, book.title, book.subtitle) },
+              onGroupClick = { libraryViewModel.toggleGroup(entry) },
+            )
+          }
+
+          val entry = library.peek(index) ?: continue
+          val groupKey = entry.groupKey() ?: continue
+          if (groupKey !in groups.expanded) continue
+
+          item(key = "library_group_$groupKey", span = { GridItemSpan(maxLineSpan) }) {
+            TvGroupShelf(
+              entry = entry,
+              books = groups.books[groupKey].orEmpty(),
+              loading = groupKey in groups.loading,
+              imageLoader = imageLoader,
+              navController = navController,
+            )
           }
         }
       }
 
-      items(count = library.itemCount, key = { "library_item_$it" }) {
-        when (val entry = library[it] ?: return@items) {
-          is LibraryEntry.BookEntry -> {
-            TvBookCard(
-              bookId = entry.book.id,
-              title = entry.book.title,
-              subtitle = entry.book.author,
-              imageLoader = imageLoader,
-              onClick = {
-                navController.showPlayer(entry.book.id, entry.book.title, entry.book.subtitle)
-              },
-            )
-          }
-
-          is LibraryEntry.SeriesEntry -> {
-            TvBookCard(
-              bookId = entry.coverItemIds.firstOrNull() ?: entry.id,
-              title = entry.title,
-              subtitle = entry.author,
-              imageLoader = imageLoader,
-              onClick = { navController.showLinkedSearch(entry.title) },
-            )
-          }
-
-          is LibraryEntry.AuthorEntry -> {
-            TvBookCard(
-              bookId = entry.id,
-              title = entry.name,
-              subtitle = null,
-              imageLoader = imageLoader,
-              onClick = { navController.showLinkedSearch(entry.name) },
-            )
-          }
-        }
+      if (optionsVisible) {
+        TvLibraryOptionsPanel(
+          settingsViewModel = settingsViewModel,
+          libraryType = libraryViewModel.fetchPreferredLibraryType(),
+          forceCache = forceCache,
+          onForceCacheToggled = {
+            cachingModelView.toggleCacheForce()
+            playerViewModel.book.value?.let { book ->
+              val representationMismatch = cachingModelView.localCacheUsing() != book.localProvided
+              if (representationMismatch || playerViewModel.isPlaybackReady.value.not()) {
+                playerViewModel.preparePlayback(book.id, book.libraryType)
+              }
+            }
+            reloadLibrary()
+          },
+          onChanged = { reloadLibrary() },
+        )
       }
     }
   }

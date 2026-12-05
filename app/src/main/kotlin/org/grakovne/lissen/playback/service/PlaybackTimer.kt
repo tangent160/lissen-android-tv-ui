@@ -1,6 +1,7 @@
 package org.grakovne.lissen.playback.service
 
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,7 +21,13 @@ class PlaybackTimer
     private val exoPlayer: ExoPlayer,
   ) {
     private var option: TimerOption? = null
-    private var timer: SuspendableCountDownTimer? = null
+    private var timer: Countdown? = null
+
+    @VisibleForTesting
+    internal var countdownFactory =
+      CountdownFactory { totalMillis, intervalMillis, onTickSeconds, onFinished ->
+        SuspendableCountDownTimer(totalMillis, intervalMillis, onTickSeconds, onFinished).also { it.start() }
+      }
 
     private val playerListener =
       object : Player.Listener {
@@ -34,6 +41,19 @@ class PlaybackTimer
             }
           }
         }
+
+        // the countdown was armed from a position polled a moment earlier, so it can be behind
+        override fun onPositionDiscontinuity(
+          oldPosition: Player.PositionInfo,
+          newPosition: Player.PositionInfo,
+          reason: Int,
+        ) {
+          if (timer == null || option != CurrentEpisodeTimerOption) return
+          if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) return
+          if (newPosition.mediaItemIndex == oldPosition.mediaItemIndex) return
+
+          expire()
+        }
       }
 
     @OptIn(UnstableApi::class)
@@ -43,31 +63,65 @@ class PlaybackTimer
     ) {
       Timber.d("Starting timer: ${delayInSeconds.toInt()}s, option=$option")
       stopTimer()
+      // before the expiry below, which reads it
+      this.option = option
 
       val totalMillis = (delayInSeconds * 1000).toLong()
-      if (totalMillis <= 0L) return
+      if (totalMillis <= 0L) {
+        expire()
+        return
+      }
 
       broadcastRemaining(delayInSeconds.toLong())
 
-      timer =
-        SuspendableCountDownTimer(
-          totalMillis = totalMillis,
-          intervalMillis = 500L,
-          onTickSeconds = { seconds -> broadcastRemaining(seconds) },
-          onFinished = {
-            Timber.d("Timer expired, broadcasting")
-            playbackEventBus.emit(PlaybackEvent.TimerExpired)
-            stopTimer()
-          },
-        ).also { it.start() }
+      timer = countdownFactory.create(totalMillis, 500L, { seconds -> broadcastRemaining(seconds) }, { expire() })
 
       exoPlayer.removeListener(playerListener)
       exoPlayer.addListener(playerListener)
 
-      this.option = option
       if (exoPlayer.isPlaying.not() && option == CurrentEpisodeTimerOption) {
         timer?.pause()
       }
+    }
+
+    val isEpisodeTimerRunning: Boolean
+      get() = timer != null && option == CurrentEpisodeTimerOption
+
+    /** True from the pause of an expiring "end of episode" timer until every listener has seen that pause. */
+    var isEpisodeTimerExpiring: Boolean = false
+      private set
+
+    // cleared on onEvents, which comes after every listener saw onPlayWhenReadyChanged: a pause
+    // made inside a player callback is delivered only after pause() has returned
+    private val expiryListener =
+      object : Player.Listener {
+        override fun onEvents(
+          player: Player,
+          events: Player.Events,
+        ) {
+          if (!events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)) return
+
+          isEpisodeTimerExpiring = false
+          exoPlayer.removeListener(this)
+        }
+      }
+
+    private fun expire() {
+      Timber.d("Timer expired, pausing and broadcasting")
+      // an expiry is not a cancellation: no TimerCancelled event, or the fade would undo itself at the pause
+      timer?.stop()
+      timer = null
+
+      // only a player that is going to deliver the pause, or nothing would clear the flag
+      if (option == CurrentEpisodeTimerOption && exoPlayer.playWhenReady) {
+        isEpisodeTimerExpiring = true
+        exoPlayer.addListener(expiryListener)
+      }
+
+      // pause before the event: auto-skip must see the player paused at this exact moment
+      exoPlayer.pause()
+      playbackEventBus.emit(PlaybackEvent.TimerExpired)
+      stopTimer()
     }
 
     private fun broadcastRemaining(seconds: Long) {
@@ -76,7 +130,8 @@ class PlaybackTimer
 
     fun stopTimer() {
       Timber.d("Stopping timer")
-      timer?.cancel()
+      timer?.let { playbackEventBus.emit(PlaybackEvent.TimerCancelled) }
+      timer?.stop()
       timer = null
 
       exoPlayer.removeListener(playerListener)

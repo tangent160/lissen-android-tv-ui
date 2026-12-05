@@ -8,7 +8,9 @@ import org.grakovne.lissen.domain.CurrentEpisodeTimerOption
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DurationTimerOption
 import org.grakovne.lissen.domain.EqualizerSettings
+import org.grakovne.lissen.domain.RewindOnPauseSettings
 import org.grakovne.lissen.domain.SeekTime
+import org.grakovne.lissen.domain.SleepTimerSettings
 import org.grakovne.lissen.domain.TimerOption
 import timber.log.Timber
 import javax.inject.Inject
@@ -24,9 +26,11 @@ class PlaybackPreferences
     private val playingItemLock = Any()
     private val playingItems = CachedValue { readPlayingItems() }
 
-    val playingItemFlow: Flow<DetailedItem?> = store.asFlow(KEY_PLAYING_ITEM, ::getPlayingItem)
+    val hasLastPlayingItemFlow: Flow<Boolean> = store.asFlow(KEY_PLAYING_ITEM) { getLastPlayingItem() != null }
+    val lastPlayingItemFlow: Flow<DetailedItem?> = store.asFlow(KEY_PLAYING_ITEM, ::getLastPlayingItem)
     val playbackVolumeBoostFlow: Flow<Int> = store.asFlow(KEY_VOLUME_BOOST, ::getPlaybackVolumeBoost)
     val audioFocusLossPolicyFlow: Flow<AudioFocusLossPolicy> = store.asFlow(KEY_AUDIO_FOCUS_LOSS_POLICY, ::getAudioFocusLossPolicy)
+    val seekTimeFlow: Flow<SeekTime> = store.asFlow(KEY_PREFERRED_SEEK_TIME, ::getSeekTime)
     val equalizerFlow: Flow<EqualizerSettings> = store.asFlow(KEY_EQUALIZER, ::getEqualizer)
 
     fun getPlaybackVolumeBoost(): Int =
@@ -63,9 +67,24 @@ class PlaybackPreferences
       )
     }
 
-    fun clearPlayingItem() {
-      val libraryId = libraryPreferences.activeLibraryId() ?: return
+    fun clearPlayingItem(itemId: String? = null) {
+      val libraryId =
+        itemId?.let(::findLibraryIdByItemId)
+          ?: libraryPreferences.activeLibraryId()
+          ?: return
+
       savePlayingItemInternal(libraryId = libraryId, item = null)
+    }
+
+    private fun findLibraryIdByItemId(itemId: String): String? {
+      val items = playingItems.get()
+      val activeLibraryId = libraryPreferences.activeLibraryId()
+
+      if (activeLibraryId != null && items[activeLibraryId]?.id == itemId) {
+        return activeLibraryId
+      }
+
+      return items.entries.firstOrNull { it.value.id == itemId }?.key
     }
 
     fun getPlayingItem(): DetailedItem? {
@@ -73,10 +92,16 @@ class PlaybackPreferences
       return playingItems.get()[libraryId]
     }
 
+    fun getLastPlayingItem(): DetailedItem? =
+      when (val libraryId = store.getString(KEY_LAST_PLAYING_LIBRARY_ID)) {
+        null -> getPlayingItem()
+        else -> playingItems.get()[libraryId]
+      }
+
     fun clearPlayingItems() {
       synchronized(playingItemLock) {
-        store.remove(KEY_PLAYING_ITEM)
-        playingItems.invalidate()
+        playingItems.set(emptyMap())
+        store.remove(listOf(KEY_PLAYING_ITEM, KEY_LAST_PLAYING_LIBRARY_ID))
       }
     }
 
@@ -129,6 +154,38 @@ class PlaybackPreferences
       }
     }
 
+    fun getSleepTimerSettings(): SleepTimerSettings {
+      val json = store.getString(KEY_SLEEP_TIMER_SETTINGS) ?: return SleepTimerSettings.Default
+      return try {
+        moshi.adapter(SleepTimerSettings::class.java).fromJson(json)?.clamped() ?: SleepTimerSettings.Default
+      } catch (e: com.squareup.moshi.JsonDataException) {
+        Timber.w("Stored sleep timer settings are malformed, resetting due to: ${e.message}")
+        store.remove(KEY_SLEEP_TIMER_SETTINGS, commit = true)
+        SleepTimerSettings.Default
+      }
+    }
+
+    fun saveSleepTimerSettings(settings: SleepTimerSettings) {
+      val json = moshi.adapter(SleepTimerSettings::class.java).toJson(settings.clamped())
+      store.putString(KEY_SLEEP_TIMER_SETTINGS, json, commit = true)
+    }
+
+    fun getRewindOnPause(): RewindOnPauseSettings {
+      val json = store.getString(KEY_REWIND_ON_PAUSE) ?: return RewindOnPauseSettings.Default
+      return try {
+        moshi.adapter(RewindOnPauseSettings::class.java).fromJson(json)?.clamped() ?: RewindOnPauseSettings.Default
+      } catch (e: com.squareup.moshi.JsonDataException) {
+        Timber.w("Stored rewind on pause settings are malformed, resetting due to: ${e.message}")
+        store.remove(KEY_REWIND_ON_PAUSE, commit = true)
+        RewindOnPauseSettings.Default
+      }
+    }
+
+    fun saveRewindOnPause(settings: RewindOnPauseSettings) {
+      val json = moshi.adapter(RewindOnPauseSettings::class.java).toJson(settings.clamped())
+      store.putString(KEY_REWIND_ON_PAUSE, json, commit = true)
+    }
+
     private fun savePlayingItemInternal(
       libraryId: String,
       item: DetailedItem?,
@@ -144,8 +201,11 @@ class PlaybackPreferences
 
         try {
           val adapter = moshi.adapter<Map<String, DetailedItem>>(playingItemsType)
-          store.putString(KEY_PLAYING_ITEM, adapter.toJson(current))
+          val json = adapter.toJson(current)
+
+          item?.let { store.putString(KEY_LAST_PLAYING_LIBRARY_ID, libraryId) }
           playingItems.set(current)
+          store.putString(KEY_PLAYING_ITEM, json)
         } catch (t: Throwable) {
           Timber.w("Unable to persist playing item for $libraryId due to: ${t.message}")
         }
@@ -178,6 +238,7 @@ class PlaybackPreferences
 
     companion object {
       private const val KEY_PLAYING_ITEM = "playing_item"
+      private const val KEY_LAST_PLAYING_LIBRARY_ID = "last_playing_library_id"
       private const val KEY_VOLUME_BOOST = "volume_boost"
       private const val KEY_PREFERRED_PLAYBACK_SPEED = "preferred_playback_speed"
       private const val KEY_PREFERRED_SEEK_TIME = "preferred_seek_time"
@@ -185,6 +246,10 @@ class PlaybackPreferences
       private const val KEY_AUDIO_FOCUS_LOSS_POLICY = "audio_focus_loss_policy"
       private const val KEY_EQUALIZER = "equalizer"
       private const val KEY_DEFAULT_SLEEP_TIMER = "default_sleep_timer"
+      private const val KEY_SLEEP_TIMER_SETTINGS = "sleep_timer_settings"
+
+      // 1.4.5 to 1.6.0 left {"enabled":…,"time":"SEEK_5"} under "rewind_on_pause", which would load as enabled
+      private const val KEY_REWIND_ON_PAUSE = "rewind_on_pause_settings"
 
       private val playingItemsType =
         Types.newParameterizedType(

@@ -6,7 +6,7 @@ plugins {
   alias(libs.plugins.compose.compiler)
   
   alias(libs.plugins.hilt.android)
-  id("org.jmailen.kotlinter") version "5.6.0"
+  id("org.jmailen.kotlinter") version "5.7.0"
   id("com.google.devtools.ksp")
   id("kotlin-parcelize")
 }
@@ -42,10 +42,12 @@ val localProperties = Properties().apply {
   rootProject.file("local.properties").takeIf { it.exists() }?.let { file -> file.inputStream().use { load(it) } }
 }
 
-tasks.named("preBuild") {
-  dependsOn("formatKotlin")
+tasks.named("check") {
+  dependsOn("lintKotlin")
 }
 
+// Hilt runs through javac; Moshi already runs through KSP and must not also be loaded as a
+// javac annotation processor. Remove this filter once the processor classpath no longer mixes them.
 tasks.withType<JavaCompile>().configureEach {
   if (name.startsWith("hiltJavaCompile")) {
     doFirst {
@@ -56,8 +58,10 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 configurations.all {
-  resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
-  resolutionStrategy.force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1")
+  // Keep the Kotlin toolchain libraries aligned when Compose Multiplatform dependencies request
+  // older transitive versions. Re-check these pins when the Compose dependency graph is upgraded.
+  resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.21")
+  resolutionStrategy.force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0")
 }
 
 ksp {
@@ -67,6 +71,8 @@ ksp {
 android {
   namespace = "org.grakovne.lissen"
   compileSdk = 37
+  // Compose 1.13.0 (composeBom 2026.11.01) requires compileSdk 37.1 or later.
+  compileSdkMinor = 1
 
   // Bundle the exported Room schemas into the androidTest APK so MigrationTestHelper can load them.
   sourceSets {
@@ -84,8 +90,8 @@ android {
     applicationId = "org.grakovne.lissen"
     minSdk = 28
     targetSdk = 37
-    versionCode = 11112
-    versionName = "1.11.12-release"
+    versionCode = 11306
+    versionName = "1.13.6-release"
     
     testInstrumentationRunner = "org.grakovne.lissen.HiltTestRunner"
     
@@ -109,25 +115,30 @@ android {
       if (project.hasProperty("RELEASE_STORE_FILE")) {
         signingConfig = signingConfigs.getByName("release")
       }
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
       )
+    }
+    create("minified") {
+      initWith(getByName("release"))
+      applicationIdSuffix = ".minified"
+      versionNameSuffix = " (MINIFIED TEST)"
+      signingConfig = signingConfigs.getByName("debug")
+      matchingFallbacks.add("release")
     }
     debug {
       applicationIdSuffix = ".debug"
       versionNameSuffix = " (DEBUG)"
       matchingFallbacks.add("release")
       isDebuggable = true
-      enableUnitTestCoverage = true
-      enableAndroidTestCoverage = true
     }
   }
   
   compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
   }
   
   buildFeatures {
@@ -152,14 +163,20 @@ android {
   testOptions {
     unitTests.all {
       it.useJUnitPlatform()
+      it.maxParallelForks = 4
     }
+  }
+}
+
+java {
+  toolchain {
+    languageVersion = JavaLanguageVersion.of(25)
   }
 }
 
 dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.material)
-  implementation(libs.material3)
   
   implementation(libs.androidx.media3.ffmpeg.decoder)
   implementation(libs.androidx.material)
@@ -169,6 +186,7 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.okhttp)
   implementation(libs.androidx.browser)
+  implementation(libs.androidx.collection)
   
   implementation(libs.coil.compose)
   implementation(libs.coil.svg)
@@ -225,6 +243,7 @@ dependencies {
   testImplementation(libs.junit.jupiter)
   testImplementation(libs.mockk)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.mockwebserver)
   testRuntimeOnly(libs.junit.platform.launcher)
   
   androidTestImplementation(libs.androidx.room.testing)
@@ -235,6 +254,8 @@ dependencies {
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.ui.test.junit4)
   androidTestImplementation(libs.hilt.android.testing)
+  androidTestImplementation(libs.mockwebserver)
+  androidTestImplementation(libs.okhttp.tls)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(libs.androidx.glance.appwidget.testing)
   kspAndroidTest(libs.hilt.android.compiler)

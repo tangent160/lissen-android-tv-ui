@@ -20,7 +20,7 @@ fork merged.
 
 ## [Unreleased]
 
-Based on upstream Lissen 1.11.12.
+Based on upstream Lissen 1.13.6.
 
 ### Added
 
@@ -28,25 +28,48 @@ Based on upstream Lissen 1.11.12.
   run time and shows the TV screens. There are no build flavors and no separate TV
   module.
 - Leanback entries in the manifest. The app appears in the Android TV launcher with a TV
-  banner. Touchscreen, location, and portrait are optional. Thus the app installs on a
-  device that has no touchscreen.
+  banner. Leanback and touchscreen are optional. Thus the app installs on a device that
+  has no touchscreen.
 - D-pad-first TV screens for the library, the player, the login, and the settings. Each
   screen has a 10-foot layout with overscan-safe padding. Each control is focusable and
   shows a visible focus state.
 - An inactivity dim overlay for the TV player. After a timeout of playback with no remote
   input, the screen fades to a scrim. The scrim shows the book title, the current
-  chapter, and the progress of the chapter. The timeout and the opacity are settings.
+  chapter, the position in the book with a percentage, the progress of the chapter, and
+  the current time. The timeout and the opacity are settings.
 - A setting to dim the TV screen immediately when playback starts. This setting works
   together with the inactivity timer.
-- Progress sync with the server on TV play and TV pause. Play pulls the newest position
-  from the server and resumes there. Pause pushes the current position at once. This
-  applies to the on-screen buttons, the remote media keys, and the notification.
+- Progress push to the server on TV pause. Pause pushes the current position at once.
+  This applies to the on-screen buttons, the remote media keys, and the notification.
+  Play does not sync.
 - A newest-wins two-way progress sync on the TV library refresh. The refresh gets all
   server progress first. Then it writes the newer server entries into the local cache.
   Then it seeks the loaded book if the server progress is newer. Then it pushes the local
   position to the server.
 - Refresh feedback and sync-result toasts in the TV UI.
 - `README-TV.md`, which documents the fork.
+- TV library groups: series, author, genre, narrator, and playlist cards open a row of
+  their items below the card.
+- A TV library options panel: downloaded only, hide finished, grouping, and sort order.
+- TV player panels for bookmarks, downloads (including the entire series), item details,
+  and auto-skip of the intro and outro and the podcast episode order.
+- A bookmark title on TV that starts as the default title. Accept it or replace it.
+- A "finished listening" suggestion panel in the TV player.
+- TV settings entries for connection, sleep timer, appearance, and download settings.
+- Responsive TV layouts. Padding, cards, side panels, and form widths follow the window
+  size, so the TV UI fits other densities, split screen, and picture-in-picture. Text
+  sizes do not change. In the player, the cover hides while a panel is open if the window
+  is too narrow, and the buttons wrap onto a second line.
+
+### Changed
+
+- Merged upstream Lissen 1.13.6. The TV screens use the new view models of upstream.
+- The build needs a JDK 25, as upstream does.
+
+### Removed
+
+- The manifest entries of the fork for location, portrait, and Wi-Fi. Upstream declares
+  them now.
 
 ### Fixed
 

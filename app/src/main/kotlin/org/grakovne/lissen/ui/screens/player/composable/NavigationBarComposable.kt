@@ -41,7 +41,9 @@ import org.grakovne.lissen.domain.CurrentEpisodeTimerOption
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DurationTimerOption
 import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.downloadableSeries
 import org.grakovne.lissen.playback.service.calculateChapterIndex
+import org.grakovne.lissen.ui.extensions.formatPlaybackSpeed
 import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.icons.TimerPlay
 import org.grakovne.lissen.ui.navigation.AppNavigationService
@@ -95,7 +97,6 @@ fun NavigationBarComposable(
               when (libraryType) {
                 LibraryType.LIBRARY -> stringResource(R.string.player_screen_chapter_list_navigation_library)
                 LibraryType.PODCAST -> stringResource(R.string.player_screen_chapter_list_navigation_podcast)
-                LibraryType.UNKNOWN -> stringResource(R.string.player_screen_chapter_list_navigation_items)
               },
             modifier = Modifier.size(iconSize),
           )
@@ -106,7 +107,6 @@ fun NavigationBarComposable(
               when (libraryType) {
                 LibraryType.LIBRARY -> stringResource(R.string.player_screen_chapter_list_navigation_library)
                 LibraryType.PODCAST -> stringResource(R.string.player_screen_chapter_list_navigation_podcast)
-                LibraryType.UNKNOWN -> stringResource(R.string.player_screen_chapter_list_navigation_items)
               },
             style = labelStyle,
             maxLines = 1,
@@ -158,7 +158,7 @@ fun NavigationBarComposable(
         },
         label = {
           Text(
-            text = stringResource(R.string.player_screen_playback_speed_navigation),
+            text = provideSpeedLabel(playbackSpeed) ?: stringResource(R.string.player_screen_playback_speed_navigation),
             style = labelStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -279,11 +279,25 @@ fun NavigationBarComposable(
               }
           },
           onDismissRequest = { downloadsExpanded = false },
+          seriesAvailable = book.downloadableSeries() != null,
+          onRequestedSeriesDownload = {
+            playerViewModel.book.value?.let { contentCachingModelView.cacheSeries(it) }
+          },
         )
       }
     }
   }
 }
+
+/**
+ * The Speed tab label: the playback speed while it differs from normal, so a changed speed shows
+ * without opening the sheet (as the Timer tab shows its countdown). Null at normal speed, where
+ * the tab keeps its plain label.
+ */
+internal fun provideSpeedLabel(speed: Float): String? =
+  speed
+    .formatPlaybackSpeed()
+    .takeIf { it != 1f.formatPlaybackSpeed() }
 
 @Composable
 private fun DownloadProgressIcon(

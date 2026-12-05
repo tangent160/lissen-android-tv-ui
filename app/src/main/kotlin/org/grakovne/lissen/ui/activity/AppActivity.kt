@@ -90,8 +90,7 @@ class AppActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    // launchMode is singleTop, so a warm start delivers the new intent here instead of
-    // re-running onCreate. Act on it imperatively rather than relying on the start destination.
+    // launchMode singleTop: a warm start arrives here, not in onCreate
     setIntent(intent)
 
     if (!::appNavigationService.isInitialized) {
@@ -100,7 +99,7 @@ class AppActivity : ComponentActivity() {
 
     when (getLaunchAction(intent)) {
       AppLaunchAction.CONTINUE_PLAYBACK -> {
-        playbackPreferences.getPlayingItem()?.let { book ->
+        playbackPreferences.getLastPlayingItem()?.let { book ->
           appNavigationService.showPlayer(
             bookId = book.id,
             bookTitle = book.title,

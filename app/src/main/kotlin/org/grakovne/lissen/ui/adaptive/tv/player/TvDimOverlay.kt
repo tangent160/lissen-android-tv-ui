@@ -1,5 +1,6 @@
 package org.grakovne.lissen.ui.adaptive.tv.player
 
+import android.text.format.DateFormat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
@@ -29,6 +31,7 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.settings.TvPreferences
 import org.grakovne.lissen.ui.adaptive.tv.settings.rememberTvPreferences
+import java.util.Date
 
 /**
  * Inactivity screensaver for the TV player: after the [TvPreferences] dim timeout of playback
@@ -47,6 +50,7 @@ fun TvDimContainer(
   isPlaying: Boolean,
   overlayTitle: String?,
   overlayChapter: String? = null,
+  overlayBookPosition: String? = null,
   overlaySubtitle: String?,
   content: @Composable () -> Unit,
 ) {
@@ -113,6 +117,16 @@ fun TvDimContainer(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = scrimAlpha)),
       ) {
+        TvDimClock(
+          modifier =
+            Modifier
+              .align(Alignment.TopEnd)
+              .padding(
+                horizontal = TV_OVERSCAN_HORIZONTAL,
+                vertical = TV_OVERSCAN_VERTICAL,
+              ),
+        )
+
         Column(
           modifier =
             Modifier
@@ -146,6 +160,18 @@ fun TvDimContainer(
             )
           }
 
+          overlayBookPosition?.let {
+            Text(
+              text = it,
+              style =
+                MaterialTheme.typography.bodyMedium.copy(
+                  color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+                ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
           overlaySubtitle?.let {
             Text(
               text = it,
@@ -166,3 +192,30 @@ fun TvDimContainer(
 private const val DIM_TEXT_ALPHA = 0.4f
 private const val DIM_FADE_IN_MS = 1_500
 private const val DIM_FADE_OUT_MS = 200
+
+/** Current time, in the system 12h/24h format. Ticks on each minute while the scrim is shown. */
+@Composable
+private fun TvDimClock(modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val timeFormat = remember { DateFormat.getTimeFormat(context) }
+  var now by remember { mutableStateOf(Date()) }
+
+  LaunchedEffect(Unit) {
+    while (true) {
+      now = Date()
+      delay(MILLIS_PER_MINUTE - System.currentTimeMillis() % MILLIS_PER_MINUTE)
+    }
+  }
+
+  Text(
+    text = timeFormat.format(now),
+    style =
+      MaterialTheme.typography.titleMedium.copy(
+        color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+      ),
+    maxLines = 1,
+    modifier = modifier,
+  )
+}
+
+private const val MILLIS_PER_MINUTE = 60_000L

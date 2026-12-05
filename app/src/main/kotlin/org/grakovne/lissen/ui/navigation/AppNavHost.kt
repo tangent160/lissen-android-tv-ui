@@ -35,9 +35,9 @@ import org.grakovne.lissen.ui.screens.settings.advanced.ClientCertificateSetting
 import org.grakovne.lissen.ui.screens.settings.advanced.ConfigBackupSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.ConnectionSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.CustomHeadersSettingsScreen
-import org.grakovne.lissen.ui.screens.settings.advanced.LocalUrlSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.PlaybackPreferencesScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.SeekSettingsScreen
+import org.grakovne.lissen.ui.screens.settings.advanced.SleepTimerSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.cache.CacheSettingsScreen
 import org.grakovne.lissen.ui.screens.settings.advanced.cache.CachedItemsSettingsScreen
 
@@ -81,11 +81,9 @@ fun AppNavHost(
     return
   }
 
-  // Only consumed once, when the graph is first laid out, so resolve it a single time rather
-  // than re-reading preferences on every recomposition.
   val startDestination =
     remember {
-      val book = playbackPreferences.getPlayingItem()
+      val book = playbackPreferences.getLastPlayingItem()
 
       when {
         sessionPreferences.hasCredentials().not() -> {
@@ -115,6 +113,8 @@ fun AppNavHost(
       exitTransition = { exitTransition },
       popEnterTransition = { popEnterTransition },
       popExitTransition = { popExitTransition },
+      predictivePopEnterTransition = { _ -> popEnterTransition },
+      predictivePopExitTransition = { _ -> popExitTransition },
     ) {
       composable(route = ROUTE_SETTINGS_CACHED_ITEMS) {
         CachedItemsSettingsScreen(
@@ -140,7 +140,7 @@ fun AppNavHost(
             },
           ),
       ) { backStackEntry ->
-        // The Navigation component already URL-decodes argument values, so read them as-is.
+
         val linkedSearchToken = backStackEntry.arguments?.getString(ARG_LINKED_SEARCH_TOKEN)
 
         LibraryScreen(
@@ -168,12 +168,17 @@ fun AppNavHost(
               type = NavType.BoolType
               nullable = false
             },
+            navArgument(ARG_CHAPTER_ID) {
+              type = NavType.StringType
+              nullable = true
+            },
           ),
       ) { navigationStack ->
         val bookId = navigationStack.arguments?.getString(ARG_BOOK_ID) ?: return@composable
         val bookTitle = navigationStack.arguments?.getString(ARG_BOOK_TITLE) ?: ""
         val bookSubtitle = navigationStack.arguments?.getString(ARG_BOOK_SUBTITLE)
         val startInstantly = navigationStack.arguments?.getBoolean(ARG_START_INSTANTLY) ?: false
+        val chapterId = navigationStack.arguments?.getString(ARG_CHAPTER_ID)
 
         PlayerScreen(
           navController = navigationService,
@@ -182,6 +187,7 @@ fun AppNavHost(
           bookTitle = bookTitle,
           bookSubtitle = bookSubtitle,
           playInstantly = startInstantly,
+          chapterId = chapterId,
         )
       }
 
@@ -194,10 +200,6 @@ fun AppNavHost(
           onBack = navigationService::goBack,
           navController = navigationService,
         )
-      }
-
-      composable(route = ROUTE_SETTINGS_LOCAL_URL) {
-        LocalUrlSettingsScreen(onBack = navigationService::goBack)
       }
 
       composable(route = ROUTE_SETTINGS_CUSTOM_HEADERS) {
@@ -228,6 +230,10 @@ fun AppNavHost(
 
       composable(route = ROUTE_SETTINGS_SEEK) {
         SeekSettingsScreen(onBack = navigationService::goBack)
+      }
+
+      composable(route = ROUTE_SETTINGS_SLEEP_TIMER) {
+        SleepTimerSettingsScreen(onBack = navigationService::goBack)
       }
 
       composable(route = ROUTE_SETTINGS_PLAYBACK) {

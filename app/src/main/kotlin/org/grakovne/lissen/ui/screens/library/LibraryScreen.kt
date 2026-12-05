@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,8 +67,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import coil3.ImageLoader
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.grakovne.lissen.R
 import org.grakovne.lissen.common.LibraryGrouping
@@ -85,9 +85,12 @@ import org.grakovne.lissen.ui.screens.common.RequestNotificationPermissions
 import org.grakovne.lissen.ui.screens.library.composables.AuthorComposable
 import org.grakovne.lissen.ui.screens.library.composables.BookComposable
 import org.grakovne.lissen.ui.screens.library.composables.DefaultActionComposable
+import org.grakovne.lissen.ui.screens.library.composables.GenreComposable
 import org.grakovne.lissen.ui.screens.library.composables.LibrarySearchActionComposable
 import org.grakovne.lissen.ui.screens.library.composables.LibrarySwitchComposable
 import org.grakovne.lissen.ui.screens.library.composables.MiniPlayerComposable
+import org.grakovne.lissen.ui.screens.library.composables.NarratorComposable
+import org.grakovne.lissen.ui.screens.library.composables.PlaylistComposable
 import org.grakovne.lissen.ui.screens.library.composables.QuickSettingsComposable
 import org.grakovne.lissen.ui.screens.library.composables.RecentBooksComposable
 import org.grakovne.lissen.ui.screens.library.composables.SeriesComposable
@@ -95,9 +98,9 @@ import org.grakovne.lissen.ui.screens.library.composables.fallback.LibraryFallba
 import org.grakovne.lissen.ui.screens.library.composables.placeholder.LibraryPlaceholderComposable
 import org.grakovne.lissen.ui.screens.library.composables.placeholder.RecentBooksPlaceholderComposable
 import org.grakovne.lissen.viewmodel.CachingModelView
+import org.grakovne.lissen.viewmodel.LibrarySettingsViewModel
 import org.grakovne.lissen.viewmodel.LibraryViewModel
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterialApi::class)
 @Composable
@@ -105,7 +108,7 @@ fun LibraryScreen(
   navController: AppNavigationService,
   libraryViewModel: LibraryViewModel = hiltViewModel(),
   playerViewModel: PlayerViewModel = hiltViewModel(),
-  settingsViewModel: SettingsViewModel = hiltViewModel(),
+  settingsViewModel: LibrarySettingsViewModel = hiltViewModel(),
   cachingModelView: CachingModelView = hiltViewModel(),
   imageLoader: ImageLoader,
   networkService: NetworkService,
@@ -136,9 +139,7 @@ fun LibraryScreen(
 
   val library = libraryViewModel.getPager(searchRequested).collectAsLazyPagingItems()
   val libraryCount by libraryViewModel.totalCount.collectAsState()
-  val expandedGroups by libraryViewModel.expandedGroups.collectAsState()
-  val groupBooks = libraryViewModel.groupBooks
-  val groupLoading = libraryViewModel.groupLoading
+  val groups by libraryViewModel.groups.collectAsState()
   val libraryGrouping by settingsViewModel.libraryGrouping.collectAsState(LibraryGrouping.NONE)
 
   val libraryListState = rememberLazyGridState()
@@ -153,7 +154,7 @@ fun LibraryScreen(
 
   fun refreshContent(showPullRefreshing: Boolean) {
     coroutineScope.launch {
-      if (settingsViewModel.hasCredentials().not()) {
+      if (libraryViewModel.hasCredentials().not()) {
         navController.showLogin()
         return@launch
       }
@@ -169,11 +170,11 @@ fun LibraryScreen(
         }
 
       withMinimumTime(minimumTime) {
-        listOf(
-          async { settingsViewModel.fetchLibraries() },
-          async { libraryViewModel.refreshLibrary() },
-          async { libraryViewModel.fetchRecentListening() },
-        ).awaitAll()
+        refreshLibraryContent(
+          refreshPaging = library::refresh,
+          fetchLibraries = settingsViewModel::fetchLibraries,
+          fetchRecentListening = libraryViewModel::fetchRecentListening,
+        )
       }
 
       pullRefreshing = false
@@ -197,7 +198,7 @@ fun LibraryScreen(
   }
 
   LaunchedEffect(preparingError) {
-    if (preparingError) {
+    if (preparingError && cachingModelView.localCacheUsing().not()) {
       playerViewModel.clearPlayingBook()
     }
   }
@@ -230,6 +231,8 @@ fun LibraryScreen(
   }
 
   LaunchedEffect(Unit) {
+    playerViewModel.updatePlayingItem()
+
     val emptyContent = library.itemCount == 0
     val libraryChanged = currentLibraryId != settingsViewModel.fetchPreferredLibraryId()
     val orderingChanged = currentOrdering != settingsViewModel.fetchLibraryOrdering()
@@ -237,19 +240,25 @@ fun LibraryScreen(
     val localCacheUsing = cachingModelView.localCacheUsing()
     val localCacheUpdated = cachingModelView.fetchLatestUpdate(currentLibraryId)?.let { it > localCacheUpdatedAt } ?: true
 
-    if (emptyContent || libraryChanged || orderingChanged || (localCacheUsing && localCacheUpdated)) {
-      libraryViewModel.refreshRecentListening()
-      libraryViewModel.refreshLibrary()
+    if (libraryChanged) {
+      libraryViewModel.resetGroupExpansion()
+    }
 
+    if (emptyContent || libraryChanged || orderingChanged || (localCacheUsing && localCacheUpdated)) {
       currentLibraryId = settingsViewModel.fetchPreferredLibraryId()
       currentOrdering = settingsViewModel.fetchLibraryOrdering()
       localCacheUpdatedAt = cachingModelView.fetchLatestUpdate(currentLibraryId) ?: 0L
+
+      refreshLibraryContent(
+        refreshPaging = library::refresh,
+        fetchLibraries = settingsViewModel::fetchLibraries,
+        fetchRecentListening = libraryViewModel::fetchRecentListening,
+      )
+    } else {
+      settingsViewModel.fetchLibraries()
     }
 
-    playerViewModel.updatePlayingItem()
-    settingsViewModel.fetchLibraries()
-
-    if (settingsViewModel.hasCredentials().not()) {
+    if (libraryViewModel.hasCredentials().not()) {
       navController.showLogin()
     }
   }
@@ -268,10 +277,6 @@ fun LibraryScreen(
         libraryViewModel
           .fetchPreferredLibraryTitle()
           ?: context.getString(R.string.library_screen_podcast_title)
-      }
-
-      LibraryType.UNKNOWN -> {
-        ""
       }
     }
   }
@@ -376,7 +381,7 @@ fun LibraryScreen(
             book = it,
             imageLoader = imageLoader,
             playerViewModel = playerViewModel,
-            libraryType = preferredLibrary?.type,
+            libraryType = it.libraryType ?: preferredLibrary?.type,
           )
         }
       }
@@ -391,6 +396,7 @@ fun LibraryScreen(
         modifier =
           Modifier
             .padding(innerPadding)
+            .consumeWindowInsets(innerPadding)
             .pullRefresh(pullRefreshState)
             .fillMaxSize(),
       ) {
@@ -515,6 +521,7 @@ fun LibraryScreen(
               item(span = { GridItemSpan(maxLineSpan) }) {
                 LibraryFallbackComposable(
                   searchRequested = searchRequested,
+                  grouping = libraryGrouping,
                   contentCachingModelView = cachingModelView,
                   networkService = networkService,
                   libraryViewModel = libraryViewModel,
@@ -537,9 +544,9 @@ fun LibraryScreen(
                   is LibraryEntry.SeriesEntry -> {
                     SeriesComposable(
                       series = entry,
-                      expanded = entry.id in expandedGroups,
-                      loading = entry.id in groupLoading,
-                      books = groupBooks[entry.id].orEmpty(),
+                      expanded = entry.id in groups.expanded,
+                      loading = entry.id in groups.loading,
+                      books = groups.books[entry.id].orEmpty(),
                       imageLoader = imageLoader,
                       navController = navController,
                       onToggle = { libraryViewModel.toggleGroup(entry) },
@@ -550,13 +557,47 @@ fun LibraryScreen(
                   is LibraryEntry.AuthorEntry -> {
                     AuthorComposable(
                       author = entry,
-                      expanded = entry.id in expandedGroups,
-                      loading = entry.id in groupLoading,
-                      books = groupBooks[entry.id].orEmpty(),
+                      expanded = entry.id in groups.expanded,
+                      loading = entry.id in groups.loading,
+                      books = groups.books[entry.id].orEmpty(),
                       imageLoader = imageLoader,
                       navController = navController,
                       onToggle = { libraryViewModel.toggleGroup(entry) },
                       onPrefetch = { libraryViewModel.prefetchGroup(entry) },
+                    )
+                  }
+
+                  is LibraryEntry.GenreEntry -> {
+                    GenreComposable(
+                      genre = entry,
+                      expanded = entry.id in groups.expanded,
+                      loading = entry.id in groups.loading,
+                      books = groups.books[entry.id].orEmpty(),
+                      imageLoader = imageLoader,
+                      navController = navController,
+                      onToggle = { libraryViewModel.toggleGroup(entry) },
+                    )
+                  }
+
+                  is LibraryEntry.NarratorEntry -> {
+                    NarratorComposable(
+                      narrator = entry,
+                      expanded = entry.id in groups.expanded,
+                      loading = entry.id in groups.loading,
+                      books = groups.books[entry.id].orEmpty(),
+                      imageLoader = imageLoader,
+                      navController = navController,
+                      onToggle = { libraryViewModel.toggleGroup(entry) },
+                    )
+                  }
+
+                  is LibraryEntry.PlaylistEntry -> {
+                    PlaylistComposable(
+                      playlist = entry,
+                      expanded = entry.id in groups.expanded,
+                      imageLoader = imageLoader,
+                      navController = navController,
+                      onToggle = { libraryViewModel.toggleGroup(entry) },
                     )
                   }
                 }
@@ -586,6 +627,7 @@ fun LibraryScreen(
       onItemSelected = {
         settingsViewModel.preferLibrary(it)
         currentLibraryId = settingsViewModel.fetchPreferredLibraryId()
+        libraryViewModel.resetGroupExpansion()
         refreshContent(false)
 
         playerViewModel.updatePlayingItem()
@@ -600,14 +642,18 @@ fun LibraryScreen(
       onDismissRequest = { preferencesExpanded = false },
       onForceLocalToggled = {
         cachingModelView.toggleCacheForce()
-        playerViewModel.book.value?.let { playerViewModel.preparePlayback(it.id) }
+        playerViewModel.book.value?.let { book ->
+          val representationMismatch = cachingModelView.localCacheUsing() != book.localProvided
+          if (representationMismatch || playerViewModel.isPlaybackReady.value.not()) {
+            playerViewModel.preparePlayback(book.id, book.libraryType)
+          }
+        }
         libraryViewModel.resetGroupExpansion()
         refreshContent(showPullRefreshing = false)
         coroutineScope.launch { libraryListState.scrollToItem(0) }
       },
       onHideCompletedToggled = {
         settingsViewModel.toggleHideCompleted()
-        playerViewModel.book.value?.let { playerViewModel.preparePlayback(it.id) }
         libraryViewModel.resetGroupExpansion()
         refreshContent(showPullRefreshing = false)
         coroutineScope.launch { libraryListState.scrollToItem(0) }
@@ -624,6 +670,16 @@ fun LibraryScreen(
       },
     )
   }
+}
+
+internal suspend fun refreshLibraryContent(
+  refreshPaging: () -> Unit,
+  fetchLibraries: suspend () -> Unit,
+  fetchRecentListening: suspend () -> Unit,
+) = coroutineScope {
+  refreshPaging()
+  launch { fetchLibraries() }
+  launch { fetchRecentListening() }
 }
 
 private val RECENT_SECTION_SPACING = 14.dp

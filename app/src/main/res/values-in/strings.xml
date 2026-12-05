@@ -12,13 +12,10 @@
     <string name="player_screen_playback_speed_navigation">Kecepatan</string>
     <string name="player_screen_chapter_list_navigation_library">Segmen</string>
     <string name="player_screen_chapter_list_navigation_podcast">Episode</string>
-    <string name="player_screen_chapter_list_navigation_items">Item</string>
     <string name="player_screen_library_playing_title">Memutar segmen</string>
     <string name="player_screen_podcast_playing_title">Memutar episode</string>
-    <string name="player_screen_items_playing_title">Memutar item</string>
     <string name="player_screen_now_playing_title_chapter_of">Segmen %1$d dari %2$s</string>
     <string name="player_screen_now_playing_title_podcast_of">Episode %1$d dari %2$s</string>
-    <string name="player_screen_now_playing_title_item_of">Item %1$d dari %2$s</string>
     <string name="settings_screen_title">Preferensi</string>
     <string name="settings_screen_connected_as_title">Terhubung sebagai</string>
     <string name="settings_screen_server_connection">Koneksi server</string>
@@ -66,32 +63,23 @@
     <string name="player_screen_downloads_navigation">Unduhan</string>
     <string name="downloads_menu_download_book">Unduh buku</string>
     <string name="downloads_menu_download_podcast">Unduh podcast</string>
-    <string name="downloads_menu_download_unknown">Unduhan</string>
     <string name="downloads_menu_download_option_disable">Dinonaktifkan</string>
     <string name="downloads_menu_download_option_current_chapter">Segmen saat ini</string>
     <string name="downloads_menu_download_option_current_episode">Episode saat ini</string>
-    <string name="downloads_menu_download_option_current_item">Item saat ini</string>
     <string name="downloads_menu_download_option_entire_book">Seluruh buku</string>
     <string name="downloads_menu_download_option_entire_podcast">Seluruh podcast</string>
-    <string name="downloads_menu_download_option_entire_item">Seluruh item</string>
     <string name="downloads_menu_download_option_remaining_chapters">Segmen tersisa</string>
     <string name="downloads_menu_download_option_remaining_episodes">Episode tersisa</string>
-    <string name="downloads_menu_download_option_remaining_items">Item tersisa</string>
     <plurals name="downloads_menu_download_option_next_chapters">
         <item quantity="other">%d segmen berikutnya</item>
     </plurals>
     <plurals name="downloads_menu_download_option_next_episodes">
         <item quantity="other">%d episode berikutnya</item>
     </plurals>
-    <plurals name="downloads_menu_download_option_next_items">
-        <item quantity="other">%d item berikutnya</item>
-    </plurals>
     <string name="downloads_menu_download_option_next_chapters_label">Segmen berikutnya</string>
     <string name="downloads_menu_download_option_next_episodes_label">Episode berikutnya</string>
-    <string name="downloads_menu_download_option_next_items_label">Item berikutnya</string>
     <string name="downloads_menu_download_option_clear_chapters">Hapus segmen terunduh</string>
     <string name="downloads_menu_download_option_clear_episodes">Hapus episode terunduh</string>
-    <string name="downloads_menu_download_option_clear_items">Hapus item terunduh</string>
     <string name="downloads_menu_download_option_stop_downloads">Batalkan unduhan</string>
     <string name="mini_player_action_close">Tutup</string>
     <string name="playing_item_details_author">Penulis</string>
@@ -103,7 +91,6 @@
     <string name="color_scheme_black">Hitam</string>
     <string name="chapters_list_empty">Buku ini tidak memiliki segmen</string>
     <string name="episodes_list_empty">Podcast ini tidak memiliki episode</string>
-    <string name="items_list_empty">Tidak ada konten tersedia</string>
     <string name="notification_content_caching_channel">Caching Konten</string>
     <string name="notification_content_caching_title">Konten sedang disimpan dalam cache</string>
     <string name="notification_content_caching_error_title">Gagal caching konten</string>
@@ -114,7 +101,6 @@
     <string name="login_screen_open_id_button">Hubungkan dengan OpenID</string>
     <string name="source_code_on_github_title">Lihat kode sumber di GitHub</string>
     <string name="source_code_on_github_subtitle">Laporkan masalah atau sarankan perbaikan</string>
-    <string name="settings_screen_library_ordering_title">Urutan koleksi</string>
     <string name="settings_screen_library_ordering_title_option">Judul</string>
     <string name="settings_screen_library_ordering_author_option">Penulis</string>
     <string name="settings_screen_library_ordering_creation_date_option">Tanggal dibuat</string>
@@ -145,12 +131,8 @@
     <string name="wifi_or_cellular_settings_option">Semua jaringan</string>
     <string name="library_type_library">Buku</string>
     <string name="library_type_podcast">Podcast</string>
-    <string name="library_type_unknown">Tidak diketahui</string>
     <string name="settings_screen_internal_connection_url_title">Alamat server jaringan lokal</string>
     <string name="settings_screen_internal_connection_url_description">Atur akses server untuk Wi-Fi rumah</string>
-    <string name="local_url_hint_ssid_name">Nama jaringan Wi-Fi</string>
-    <string name="location_permission_request_hint">Akses lokasi diperlukan agar dapat mendeteksi nama Wi-Fi</string>
-    <string name="permission_request_grant_button">Izinkan</string>
     <string name="settings_screen_clear_thumbnail_cache_title">Hapus cache thumbnail</string>
     <string name="settings_screen_clear_thumbnail_cache_hint">Hapus cache thumbnail untuk membebaskan ruang</string>
     <string name="settings_screen_clear_thumbnail_cache_success_toast">Cache thumbnail berhasil dibersihkan</string>
@@ -174,7 +156,6 @@
     <string name="tree_node_library">Pustaka</string>
     <string name="tree_node_downloads">Unduhan</string>
     <string name="tree_node_root">Root</string>
-    <string name="tree_node_continue">Lanjutkan</string>
     <string name="connection_settings_description">Alamat server, proksi, dan SSL</string>
     <string name="connection_settings_title">Koneksi</string>
     <string name="playback_preferences_title">Pemutaran</string>
@@ -194,7 +175,6 @@
     <string name="export_logs_no_logs">Tidak ada log yang tersedia</string>
     <string name="export_logs_title">Ekspor log</string>
     <string name="export_logs_description">Bagikan data diagnostik untuk perbaikan</string>
-    <string name="local_network_permission_request_hint">Aplikasi memerlukan akses jaringan lokal untuk terhubung ke server terdekat</string>
     <string name="library_quick_settings_filters_title">Filter</string>
     <string name="library_quick_settings_sort_title">Urutkan</string>
     <plurals name="seek_interval_seconds">
@@ -263,4 +243,53 @@
     <string name="equalizer_restore_default">Pulihkan default</string>
     <string name="a11y_equalizer_band">%s Hz</string>
     <string name="a11y_equalizer_restore">Pulihkan default equalizer</string>
+    <string name="a11y_fast_forward">Maju cepat</string>
+    <plurals name="fade_duration_seconds">
+        <item quantity="other">%d detik</item>
+    </plurals>
+    <string name="player_state_widget_label">Sedang diputar</string>
+    <string name="player_cover_widget_label">Sedang diputar (cover)</string>
+    <string name="episode_ordering_published_at_option">Tanggal rilis</string>
+    <string name="episode_ordering_season_option">Season</string>
+    <string name="episode_ordering_episode_option">Episode</string>
+    <string name="episode_ordering_file_name_option">Nama file</string>
+    <string name="episode_ordering_ascending">Menaik</string>
+    <string name="episode_ordering_descending">Menurun</string>
+    <string name="sleep_timer_settings_title">Pengaturan timer</string>
+    <string name="sleep_timer_settings_description">Atur kontrol timer</string>
+    <string name="sleep_timer_fade_title">Meredup perlahan</string>
+    <string name="download_settings_storage_title">Lokasi penyimpanan</string>
+    <string name="download_settings_storage_unavailable">Tidak tersedia</string>
+    <string name="download_settings_storage_switch_failed_toast">Gagal mengubah lokasi penyimpanan</string>
+    <string name="download_settings_storage_confirmation_message">Konten yang diunduh akan dihapus dari perangkat ini. Data server kamu tidak akan terpengaruh</string>
+    <string name="download_settings_storage_confirm">Ubah lokasi</string>
+    <string name="tree_node_downloads_offline">Unduhan (mode offline)</string>
+    <string name="tree_node_all_titles">Semua judul</string>
+    <string name="tree_node_series_collapsed">Sembunyikan seri</string>
+    <string name="tree_node_genres">Genre</string>
+    <string name="tree_node_tags">Tag</string>
+    <string name="tree_node_authors">Penulis</string>
+    <string name="tree_node_series">Seri</string>
+    <string name="a11y_rewind">Putar balik</string>
+    <string name="library_grouping_genre">Berdasarkan Genre</string>
+    <string name="library_grouping_narrator">Berdasarkan Narator</string>
+    <string name="library_grouping_playlist">Berdasarkan Playlist</string>
+    <plurals name="playlist_items_count">
+        <item quantity="other">%d item</item>
+    </plurals>
+    <string name="player_settings_auto_skip">Lewati otomatis</string>
+    <string name="player_settings_skip_disabled">Nonaktif</string>
+    <string name="player_settings_intro_value">Intro %1$s</string>
+    <string name="player_settings_outro_value">Outro %1$s</string>
+    <string name="sleep_timer_fade_disabled">Nonaktif</string>
+    <string name="rewind_on_pause_title">Mundurkan saat jeda</string>
+    <string name="rewind_on_pause_disabled">Nonaktif</string>
+    <string name="no_playlists_yet">Belum ada playlist</string>
+    <string name="playing_finished_title">Selesai didengar</string>
+    <string name="playing_finished_more_series">Berikutnya dalam “%1$s”</string>
+    <string name="playing_finished_more_author">Buku lain oleh %1$s</string>
+    <string name="playing_finished_more_library">Juga ada di koleksi kamu</string>
+    <string name="playing_finished_see_all_series">Buku lainnya dalam seri</string>
+    <string name="playing_finished_see_all_author">Buku lainnya dari penulis</string>
+    <string name="playing_finished_see_all_library">Kembali ke koleksi</string>
 </resources>

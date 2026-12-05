@@ -24,7 +24,44 @@ sealed interface LibraryEntry {
     val name: String,
     val bookCount: Int,
   ) : LibraryEntry
+
+  @Keep
+  data class GenreEntry(
+    val id: String,
+    val name: String,
+    val bookCount: Int,
+  ) : LibraryEntry
+
+  @Keep
+  data class NarratorEntry(
+    val id: String,
+    val name: String,
+    val bookCount: Int,
+  ) : LibraryEntry
+
+  @Keep
+  data class PlaylistEntry(
+    val id: String,
+    val name: String,
+    val items: List<PlaylistItem>,
+  ) : LibraryEntry {
+    val itemCount: Int
+      get() = items.size
+
+    val coverItemIds: List<String>
+      get() = items.map { it.book.id }.distinct()
+  }
 }
+
+fun List<LibraryEntry>.page(
+  pageSize: Int,
+  pageNumber: Int,
+): PagedItems<LibraryEntry> =
+  PagedItems(
+    items = drop(pageSize * pageNumber).take(pageSize),
+    currentPage = pageNumber,
+    totalItems = size,
+  )
 
 fun PagedItems<Book>.asLibraryEntries(): PagedItems<LibraryEntry> =
   PagedItems(

@@ -34,8 +34,9 @@ TV layouts. The primary signal is the TV mode of `UiModeManager`. The secondary 
 the leanback system feature. The same APK runs on a phone, a tablet, and a TV.
 
 **A leanback-ready manifest.** The app appears in the Android TV launcher with a TV
-banner. It declares touchscreen, location, and portrait as optional. As a result, the app
-installs on a device that has no touchscreen.
+banner. It declares leanback and touchscreen as optional. Upstream already declares
+location, portrait, and Wi-Fi as optional. As a result, the app installs on a device that
+has no touchscreen.
 
 **A TV UI, and one shared base.** The TV screens are under `ui/adaptive/tv/`. They do
 presentation only. They use the same ViewModels, the same playback service, and the same
@@ -44,23 +45,54 @@ data layer as the phone UI. Playback, offline downloads, and server sync do not 
 ## TV features
 
 **D-pad-first screens.** The library, the player, the login, and the settings each have a
-10-foot layout with overscan-safe padding. The library has a continue-listening row and a
-cover grid. The player has a transport row, a seekable progress bar, and a chapter list at
-the side. Each control is focusable and shows a visible focus state. There are no
-touch-only gestures. The Media3 session handles the media keys for play, pause, fast
+10-foot layout with overscan-safe padding. Each control is focusable and shows a visible
+focus state. There are no touch-only gestures and no bottom sheets: the TV screens use
+side panels instead. The Media3 session handles the media keys for play, pause, fast
 forward, and rewind.
+
+**Responsive layouts.** Padding, cards, side panels, and form widths follow the window
+size. The TV UI thus fits other densities, split screen, and picture-in-picture. On the
+standard 960×540dp TV canvas, the sizes are the original ones. Text sizes do not change.
+
+**Library.** The library has a continue-listening row and a cover grid. A series, author,
+genre, narrator, or playlist card opens a row of its items below the card. A playlist
+episode opens the player at that episode. The options button opens a side panel with
+downloaded-only mode, hide finished items, grouping, and sort order. The refresh button
+does the newest-wins sync (see below).
+
+**Player.** The player has the cover, a transport row, and a seekable progress bar. Press
+left or right on the focused progress bar to seek. The buttons open side panels:
+
+- Chapters (or episodes): jump to one.
+- Bookmarks: create one, jump to one, or delete one. A new bookmark gets a default title
+  (chapter and time). Select Create to accept it, or move up into the field to replace it.
+- Downloads: the current chapter, the next chapters (the count cycles), the remaining
+  chapters, the whole item, or the entire series. Stop a download, or clear the downloads.
+- Info: series, author, narrator, duration, time remaining, publisher, year, and the
+  description. Series and author open a library search.
+- Options: auto-skip of the intro and outro, the episode order of a podcast, and a link
+  to the settings.
+
+When a book ends, a panel suggests what to listen to next, from the same series, the same
+author, or the library. If the window is too narrow, the cover hides while a panel is
+open, and the buttons wrap onto a second line. Back closes the open panel.
+
+**Settings.** The TV settings screen has the library choice, connection, playback, seek
+time, sleep timer, appearance, download settings, downloaded items, advanced settings,
+screen dimming, and logout. The deeper settings screens are the phone screens.
 
 **Screen dimming.** The player has an optional screensaver for inactivity. After a
 timeout of playback with no remote input, the screen fades to a scrim. The scrim shows the
-book title, the current chapter, and the progress of the chapter. A key press wakes the
+book title, the current chapter, the position in the book with a percentage, the progress
+of the chapter, and the current time in the top-right corner. A key press wakes the
 screen. The same key press also acts on the app, as if the scrim were not there. A second
 setting dims the screen immediately when playback starts, together with the normal timer.
 You configure both settings on the TV settings screen.
 
-**Tighter progress sync on TV.** When you press play, the app pulls the newest position
-from the server and resumes there. This is useful when you also listen on another device.
-When you press pause, the app pushes the current position at once. This applies to the
-on-screen buttons, the remote media keys, and the notification.
+**Progress push on pause.** When you press pause, the app pushes the current position to
+the server at once. This applies to the on-screen buttons, the remote media keys, and the
+notification. Play does not sync. To get the newest position from another device, use the
+library refresh.
 
 **Newest-wins sync on refresh.** The refresh button of the library does a true two-way
 progress sync before it reloads. The side that changed most recently wins. The app pulls
@@ -72,7 +104,9 @@ episode when you open the episode.
 
 ## Building and installing
 
-Build the app exactly as upstream does. The build needs an Android SDK and Java 21.
+Build the app exactly as upstream does. The build needs an Android SDK and a JDK 25 that
+includes `javac`. Some Linux packages of Java 25 have no compiler. In that case, point
+`JAVA_HOME` at a full JDK 25.
 
 1. Build the debug APK:
 ```bash
@@ -91,7 +125,8 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 The fork tracks upstream with as little friction as possible. The TV code lives in new
 files. The few shared files that the fork touches are the manifest, the navigation
-dispatch, and the dependency lists. Each one gets a small additive insertion only.
+dispatch, the dependency lists, the English `strings.xml`, and one added method (`forceSync`)
+in `PlaybackSynchronizationService`. Each one gets a small additive insertion only.
 
 The changes stay in small, self-contained commits. Thus you can offer one piece upstream
 on its own. This `README-TV.md` belongs to the fork. It is separate from the upstream

@@ -10,7 +10,6 @@ import org.grakovne.lissen.channel.common.MediaChannel
 import org.grakovne.lissen.common.copyTo
 import org.grakovne.lissen.content.cache.common.findRelatedFiles
 import org.grakovne.lissen.content.cache.common.withBlur
-import org.grakovne.lissen.content.cache.common.writeToFile
 import org.grakovne.lissen.content.cache.persistent.api.CachedBookRepository
 import org.grakovne.lissen.content.cache.persistent.api.CachedLibraryRepository
 import org.grakovne.lissen.domain.BookFile
@@ -33,6 +32,8 @@ class ContentCachingManager
     private val bookRepository: CachedBookRepository,
     private val libraryRepository: CachedLibraryRepository,
     private val properties: OfflineBookStorageProperties,
+    private val registry: CachingSessionRegistry,
+    private val progress: ContentCachingProgress,
   ) {
     fun cacheMediaItem(
       mediaItem: DetailedItem,
@@ -50,14 +51,17 @@ class ContentCachingManager
           currentTotalPosition = currentTotalPosition,
         )
 
-      val existingChapters =
+      // compare by id: the cached item is canonical, while the playing one may be reordered with different bounds
+      val existingChapterIds =
         bookRepository
           .fetchBook(bookId = mediaItem.id)
           ?.chapters
           ?.filter { it.available }
-          ?: emptyList()
+          ?.map { it.id }
+          ?.toSet()
+          ?: emptySet()
 
-      val cachingChapters = requestedChapters - existingChapters.toSet()
+      val cachingChapters = requestedChapters.filterNot { it.id in existingChapterIds }
 
       val requestedFiles = findRequestedFiles(mediaItem, cachingChapters)
 
@@ -127,6 +131,24 @@ class ContentCachingManager
 
       if (cachedContent.exists()) {
         cachedContent.deleteRecursively()
+      }
+    }
+
+    suspend fun dropAllCache() {
+      Timber.d("Dropping all cache")
+
+      registry
+        .cancelAll()
+        .forEach { progress.emit(it, CacheState(CacheStatus.Idle)) }
+
+      bookRepository.dropCache()
+
+      withContext(Dispatchers.IO) {
+        val storage = properties.provideActiveStorage()
+
+        if (storage.exists() && storage.deleteRecursively().not()) {
+          Timber.e("Unable to fully remove media cache at $storage")
+        }
       }
     }
 
@@ -219,9 +241,10 @@ class ContentCachingManager
           .fold(
             onSuccess = { cover ->
               try {
-                cover
-                  .withBlur(context)
-                  .writeToFile(file)
+                val blurred = cover.withBlur(context)
+                blurred.copyTo(file, overwrite = true)
+                if (blurred != cover) blurred.delete()
+                cover.delete()
               } catch (ex: Exception) {
                 Timber.e("Unable to cache cover for ${book.id} due to: ${ex.message}")
               }
@@ -247,9 +270,10 @@ class ContentCachingManager
                 try {
                   val dest = properties.provideAuthorImagePath(author.name)
                   dest.parentFile?.mkdirs()
-                  image
-                    .withBlur(context)
-                    .writeToFile(dest)
+                  val blurred = image.withBlur(context)
+                  blurred.copyTo(dest, overwrite = true)
+                  if (blurred != image) blurred.delete()
+                  image.delete()
                 } catch (ex: Exception) {
                   Timber.e("Unable to cache author image for ${author.name} due to: ${ex.message}")
                 }

@@ -1,22 +1,43 @@
 package org.grakovne.lissen.viewmodel
 
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.grakovne.lissen.channel.common.OperationError
+import org.grakovne.lissen.channel.common.OperationResult
+import org.grakovne.lissen.common.EpisodeOrderingConfiguration
+import org.grakovne.lissen.common.EpisodeOrderingOption
+import org.grakovne.lissen.common.LibraryOrderingDirection
+import org.grakovne.lissen.domain.Book
 import org.grakovne.lissen.domain.BookChapterState
 import org.grakovne.lissen.domain.Bookmark
+import org.grakovne.lissen.domain.BookmarkSyncState
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DurationTimerOption
+import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.PagedItems
 import org.grakovne.lissen.domain.PlayingChapter
 import org.grakovne.lissen.domain.TimerOption
+import org.grakovne.lissen.persistence.preferences.LibraryPreferences
 import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
 import org.grakovne.lissen.playback.MediaRepository
+import org.grakovne.lissen.playback.PlaybackFixtures.podcast
+import org.grakovne.lissen.playback.autoskip.AutoSkipConfiguration
+import org.grakovne.lissen.playback.autoskip.AutoSkipPreferences
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -41,14 +62,18 @@ class PlayerViewModelTest {
   private val bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
   private val timerOption = MutableStateFlow<TimerOption?>(null)
   private val timerRemaining = MutableStateFlow<Long?>(null)
+  private val preferredLibraryType = MutableStateFlow(LibraryType.LIBRARY)
 
   private val mediaRepository = mockk<MediaRepository>(relaxed = true)
   private val preferences = mockk<PlaybackPreferences>(relaxed = true)
+  private val libraryPreferences = mockk<LibraryPreferences>(relaxed = true)
+  private val autoSkipPreferences = mockk<AutoSkipPreferences>(relaxed = true)
   private lateinit var viewModel: PlayerViewModel
 
   @BeforeEach
   fun setup() {
     Dispatchers.setMain(testDispatcher)
+    preferredLibraryType.value = LibraryType.LIBRARY
 
     every { mediaRepository.playingBook } returns playingBook
     every { mediaRepository.currentChapterIndex } returns currentChapterIndex
@@ -63,7 +88,12 @@ class PlayerViewModelTest {
     every { mediaRepository.timerOption } returns timerOption
     every { mediaRepository.timerRemaining } returns timerRemaining
 
-    viewModel = PlayerViewModel(mediaRepository, preferences)
+    every { libraryPreferences.episodeOrderingFlow } returns MutableStateFlow(emptyMap())
+    every { libraryPreferences.preferredLibraryTypeFlow } returns preferredLibraryType
+    every { libraryPreferences.getPreferredLibraryType() } returns LibraryType.LIBRARY
+
+    viewModel =
+      PlayerViewModel(mediaRepository, preferences, libraryPreferences, autoSkipPreferences, mockk(relaxed = true))
   }
 
   @AfterEach
@@ -103,6 +133,84 @@ class PlayerViewModelTest {
     fun `playingQueueExpanded is initially false`() {
       assertFalse(viewModel.playingQueueExpanded.value)
     }
+
+    @Test
+    fun `setAutoSkip stores the values and re-arms the timer of the playing item`() {
+      playingBook.value = podcast(id = "book-1")
+      val configuration = AutoSkipConfiguration(introSeconds = 30, outroSeconds = 60)
+
+      viewModel.setAutoSkip("book-1", configuration)
+
+      verifyOrder {
+        autoSkipPreferences.save("book-1", configuration)
+        mediaRepository.refreshTimer()
+      }
+    }
+
+    @Test
+    fun `setAutoSkip for another item leaves the timer of the playing one alone`() {
+      playingBook.value = podcast(id = "book-1")
+
+      viewModel.setAutoSkip("book-2", AutoSkipConfiguration(introSeconds = 30, outroSeconds = 0))
+
+      verify { autoSkipPreferences.save("book-2", any()) }
+      verify(exactly = 0) { mediaRepository.refreshTimer() }
+    }
+
+    @Test
+    fun `autoSkip follows the screen's item, not the playing one`() =
+      runTest {
+        val configuration = AutoSkipConfiguration(introSeconds = 30, outroSeconds = 60)
+        every { autoSkipPreferences.flow("book-2") } returns MutableStateFlow(configuration)
+        every { autoSkipPreferences.flow("book-1") } returns MutableStateFlow(AutoSkipConfiguration.disabled)
+
+        assertEquals(configuration, viewModel.autoSkip("book-2").first())
+        assertEquals(AutoSkipConfiguration.disabled, viewModel.autoSkip("book-1").first())
+      }
+
+    @Test
+    fun `setEpisodeOrdering asks the player for the screen's item and then stores the choice`() {
+      every { mediaRepository.reorderPlayingItem("book-1", any()) } returns true
+
+      viewModel.setEpisodeOrdering("book-1", EpisodeOrderingConfiguration.default)
+
+      verify { mediaRepository.reorderPlayingItem("book-1", EpisodeOrderingConfiguration.default) }
+      verify { libraryPreferences.saveEpisodeOrdering("book-1", EpisodeOrderingConfiguration.default) }
+    }
+
+    @Test
+    fun `setEpisodeOrdering stores the choice before the rebuild and clears it when the player refuses`() {
+      every { libraryPreferences.getEpisodeOrdering("book-1") } returns null
+      every { mediaRepository.reorderPlayingItem(any(), any()) } returns false
+
+      viewModel.setEpisodeOrdering("book-1", EpisodeOrderingConfiguration.default)
+
+      verify { libraryPreferences.saveEpisodeOrdering("book-1", EpisodeOrderingConfiguration.default) }
+      verify { libraryPreferences.clearEpisodeOrdering("book-1") }
+    }
+
+    @Test
+    fun `setEpisodeOrdering restores the previous choice when the player refuses`() {
+      val previous = EpisodeOrderingConfiguration(EpisodeOrderingOption.TITLE, LibraryOrderingDirection.DESCENDING)
+      every { libraryPreferences.getEpisodeOrdering("book-1") } returns previous
+      every { mediaRepository.reorderPlayingItem(any(), any()) } returns false
+
+      viewModel.setEpisodeOrdering("book-1", EpisodeOrderingConfiguration.default)
+
+      verify { libraryPreferences.saveEpisodeOrdering("book-1", previous) }
+      verify(exactly = 0) { libraryPreferences.clearEpisodeOrdering(any()) }
+    }
+
+    @Test
+    fun `episodeOrdering follows the screen's item, not the playing one`() =
+      runTest {
+        val stored = MutableStateFlow(mapOf("book-1" to EpisodeOrderingConfiguration.default))
+        every { libraryPreferences.episodeOrderingFlow } returns stored
+        playingBook.value = detailedItem(id = "previous", libraryType = LibraryType.PODCAST)
+
+        assertEquals(EpisodeOrderingConfiguration.default, viewModel.episodeOrdering("book-1").first())
+        assertEquals(null, viewModel.episodeOrdering("previous").first())
+      }
   }
 
   @Nested
@@ -132,6 +240,22 @@ class PlayerViewModelTest {
       viewModel.updateSearch("harry potter")
       assertEquals("harry potter", viewModel.searchToken.value)
     }
+  }
+
+  @Nested
+  inner class LibraryPreference {
+    @Test
+    fun `preferred library type follows preferences`() =
+      runTest {
+        val collection = launch { viewModel.preferredLibraryType.collect {} }
+        runCurrent()
+
+        preferredLibraryType.value = LibraryType.PODCAST
+        runCurrent()
+
+        assertEquals(LibraryType.PODCAST, viewModel.preferredLibraryType.value)
+        collection.cancel()
+      }
   }
 
   @Nested
@@ -252,14 +376,14 @@ class PlayerViewModelTest {
     fun `createBookmark delegates to mediaRepository`() {
       viewModel.createBookmark("My bookmark")
 
-      io.mockk.coVerify { mediaRepository.createBookmark("My bookmark") }
+      coVerify { mediaRepository.createBookmark("My bookmark") }
     }
 
     @Test
     fun `createBookmark with no title passes null`() {
       viewModel.createBookmark()
 
-      io.mockk.coVerify { mediaRepository.createBookmark(null) }
+      coVerify { mediaRepository.createBookmark(null) }
     }
 
     @Test
@@ -270,94 +394,287 @@ class PlayerViewModelTest {
           title = "Bookmark",
           totalPosition = 10.0,
           createdAt = 0L,
-          syncState = org.grakovne.lissen.domain.BookmarkSyncState.SYNCED,
+          syncState = BookmarkSyncState.SYNCED,
         )
 
       viewModel.dropBookmark(bookmark)
 
-      io.mockk.coVerify { mediaRepository.dropBookmark(bookmark = bookmark) }
+      coVerify { mediaRepository.dropBookmark(bookmark = bookmark) }
     }
 
     @Test
     fun `updateBookmarks delegates to mediaRepository`() {
       viewModel.updateBookmarks()
 
-      io.mockk.coVerify { mediaRepository.updateBookmarks() }
+      coVerify { mediaRepository.updateBookmarks() }
     }
   }
 
   @Nested
   inner class PlayingItemLifecycle {
     @Test
-    fun `updatePlayingItem clears playing book when there is no stored item`() {
-      every { preferences.getPlayingItem() } returns null
+    fun `updatePlayingItem leaves the stored items alone when there is no last playing item`() {
+      every { preferences.getLastPlayingItem() } returns null
 
       viewModel.updatePlayingItem()
 
-      verify { mediaRepository.clearPlayingBook() }
+      verify(exactly = 0) { mediaRepository.clearPlayingBook() }
+      coVerify(exactly = 0) { mediaRepository.preparePlayback(any(), any()) }
     }
 
     @Test
-    fun `updatePlayingItem prepares playback when there is a stored item`() {
-      every { preferences.getPlayingItem() } returns detailedItem()
+    fun `updatePlayingItem restores the last playing item, not the preferred library's one`() {
+      every { preferences.getLastPlayingItem() } returns detailedItem(libraryType = LibraryType.PODCAST)
+      every { preferences.getPlayingItem() } returns detailedItem(id = "preferred-library-item")
 
       viewModel.updatePlayingItem()
 
-      io.mockk.coVerify { mediaRepository.preparePlayback("book-1") }
+      coVerify { mediaRepository.preparePlayback("book-1", LibraryType.PODCAST) }
     }
 
     @Test
-    fun `clearPrepared delegates to mediaRepository`() {
-      viewModel.clearPrepared()
+    fun `updatePlayingItem does not replace an already registered playing book`() {
+      playingBook.value = detailedItem(id = "current-book")
+      every { preferences.getLastPlayingItem() } returns detailedItem(id = "stored-book")
 
-      verify { mediaRepository.clearPreparedItem() }
+      viewModel.updatePlayingItem()
+
+      verify(exactly = 0) { mediaRepository.clearPlayingBook() }
+      coVerify(exactly = 0) { mediaRepository.preparePlayback(any(), any()) }
     }
 
     @Test
     fun `preparePlayback clears the prepared item before preparing the new one`() {
-      viewModel.preparePlayback("book-2")
+      viewModel.preparePlayback("book-2", LibraryType.LIBRARY)
 
-      io.mockk.coVerify { mediaRepository.clearPreparedItem() }
-      io.mockk.coVerify { mediaRepository.preparePlayback("book-2") }
+      coVerify { mediaRepository.clearPreparedItem() }
+      coVerify { mediaRepository.preparePlayback("book-2", LibraryType.LIBRARY) }
     }
 
     @Test
-    fun `prepareAndPlay does nothing when there is no stored playing item`() {
-      every { preferences.getPlayingItem() } returns null
+    fun `requiresBookPreparation detects another item`() {
+      playingBook.value = detailedItem(id = "book-1")
 
-      viewModel.prepareAndPlay()
-
-      verify(exactly = 0) { mediaRepository.prepareAndPlay(any()) }
+      assertTrue(viewModel.requiresBookPreparation("book-2", useLocalCache = false))
     }
 
     @Test
-    fun `prepareAndPlay delegates to mediaRepository when a playing item is stored`() {
-      val item = detailedItem()
-      every { preferences.getPlayingItem() } returns item
+    fun `requiresBookPreparation detects another cache representation`() {
+      playingBook.value = detailedItem(id = "book-1", localProvided = false)
 
-      viewModel.prepareAndPlay()
-
-      verify { mediaRepository.prepareAndPlay(item) }
+      assertTrue(viewModel.requiresBookPreparation("book-1", useLocalCache = true))
     }
+
+    @Test
+    fun `requiresBookPreparation accepts the loaded representation`() {
+      playingBook.value = detailedItem(id = "book-1", localProvided = true)
+
+      assertFalse(viewModel.requiresBookPreparation("book-1", useLocalCache = true))
+    }
+
+    @Test
+    fun `openBook prepares the requested book before starting it`() =
+      runTest {
+        val requested = detailedItem(id = "book-2")
+        playingBook.value = detailedItem(id = "book-1")
+        coEvery { mediaRepository.preparePlayback("book-2", LibraryType.LIBRARY) } answers {
+          playingBook.value = requested
+          true
+        }
+
+        viewModel.openBook(
+          bookId = "book-2",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = false,
+          playInstantly = true,
+        )
+
+        coVerifyOrder {
+          mediaRepository.clearPreparedItem()
+          mediaRepository.preparePlayback("book-2", LibraryType.LIBRARY)
+          mediaRepository.prepareAndPlay(requested)
+        }
+      }
+
+    @Test
+    fun `openBook hands the requested chapter to the preparation`() =
+      runTest {
+        playingBook.value = detailedItem(id = "book-1")
+        coEvery { mediaRepository.preparePlayback("book-2", LibraryType.PODCAST, "e2") } returns true
+
+        viewModel.openBook(
+          bookId = "book-2",
+          libraryType = LibraryType.PODCAST,
+          useLocalCache = false,
+          playInstantly = false,
+          chapterId = "e2",
+        )
+
+        coVerify { mediaRepository.preparePlayback("book-2", LibraryType.PODCAST, "e2") }
+        verify(exactly = 0) { mediaRepository.setChapter(any()) }
+      }
+
+    @Test
+    fun `openBook moves an already loaded item to the requested chapter`() =
+      runTest {
+        playingBook.value = detailedItem(id = "book-1", chapters = listOf(chapter("e1"), chapter("e2")))
+        isPlaybackReady.value = true
+
+        viewModel.openBook(
+          bookId = "book-1",
+          libraryType = LibraryType.PODCAST,
+          useLocalCache = false,
+          playInstantly = false,
+          chapterId = "e2",
+        )
+
+        verify { mediaRepository.setChapter(1) }
+        coVerify(exactly = 0) { mediaRepository.preparePlayback(any(), any(), any()) }
+      }
+
+    @Test
+    fun `openBook waits for the loaded item's queue before moving to the requested chapter`() =
+      runTest {
+        playingBook.value = detailedItem(id = "book-1", chapters = listOf(chapter("e1"), chapter("e2")))
+        isPlaybackReady.value = false
+
+        val opening =
+          launch {
+            viewModel.openBook(
+              bookId = "book-1",
+              libraryType = LibraryType.PODCAST,
+              useLocalCache = false,
+              playInstantly = false,
+              chapterId = "e2",
+            )
+          }
+        runCurrent()
+
+        verify(exactly = 0) { mediaRepository.setChapter(any()) }
+
+        isPlaybackReady.value = true
+        runCurrent()
+
+        verify { mediaRepository.setChapter(1) }
+        opening.join()
+      }
+
+    @Test
+    fun `openBook uses the last played item type before the preferred library type`() =
+      runTest {
+        every { preferences.getLastPlayingItem() } returns detailedItem(id = "book-2", libraryType = LibraryType.PODCAST)
+
+        viewModel.openBook(
+          bookId = "book-2",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = false,
+          playInstantly = false,
+        )
+
+        coVerify { mediaRepository.preparePlayback("book-2", LibraryType.PODCAST) }
+      }
+
+    @Test
+    fun `openBook does not start the previous item when preparation fails`() =
+      runTest {
+        val previous = detailedItem(id = "book-1")
+        playingBook.value = previous
+
+        viewModel.openBook(
+          bookId = "book-2",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = false,
+          playInstantly = true,
+        )
+
+        coVerify { mediaRepository.preparePlayback("book-2", LibraryType.LIBRARY) }
+        verify(exactly = 0) { mediaRepository.prepareAndPlay(any()) }
+      }
+
+    @Test
+    fun `openBook does not start a stale representation when replacement fails`() =
+      runTest {
+        val remote = detailedItem(id = "book-1", localProvided = false)
+        playingBook.value = remote
+        coEvery { mediaRepository.preparePlayback("book-1", LibraryType.LIBRARY) } returns false
+
+        viewModel.openBook(
+          bookId = "book-1",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = true,
+          playInstantly = true,
+        )
+
+        coVerifyOrder {
+          mediaRepository.clearPreparedItem()
+          mediaRepository.preparePlayback("book-1", LibraryType.LIBRARY)
+        }
+        verify(exactly = 0) { mediaRepository.prepareAndPlay(any()) }
+      }
+
+    @Test
+    fun `openBook starts a successful fallback representation`() =
+      runTest {
+        val cached = detailedItem(id = "book-1", localProvided = true)
+        playingBook.value = cached
+        coEvery { mediaRepository.preparePlayback("book-1", LibraryType.LIBRARY) } returns true
+
+        viewModel.openBook(
+          bookId = "book-1",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = false,
+          playInstantly = true,
+        )
+
+        coVerifyOrder {
+          mediaRepository.clearPreparedItem()
+          mediaRepository.preparePlayback("book-1", LibraryType.LIBRARY)
+        }
+        verify { mediaRepository.prepareAndPlay(cached) }
+      }
+
+    @Test
+    fun `openBook reuses the loaded item`() =
+      runTest {
+        val requested = detailedItem(id = "book-1", localProvided = true)
+        playingBook.value = requested
+
+        viewModel.openBook(
+          bookId = "book-1",
+          libraryType = LibraryType.LIBRARY,
+          useLocalCache = true,
+          playInstantly = true,
+        )
+
+        verify(exactly = 0) { mediaRepository.clearPreparedItem() }
+        coVerify(exactly = 0) { mediaRepository.preparePlayback(any(), any()) }
+        verify { mediaRepository.prepareAndPlay(requested) }
+      }
   }
 
-  private fun detailedItem(chapters: List<PlayingChapter> = emptyList()) =
-    DetailedItem(
-      id = "book-1",
-      title = "Test Book",
-      subtitle = null,
-      author = "Author",
-      narrator = null,
-      publisher = null,
-      series = emptyList(),
-      year = null,
-      abstract = null,
-      files = emptyList(),
-      chapters = chapters,
-      progress = null,
-      libraryId = "lib-1",
-      localProvided = false,
-      createdAt = 0L,
-      updatedAt = 0L,
-    )
+  private fun detailedItem(
+    chapters: List<PlayingChapter> = emptyList(),
+    id: String = "book-1",
+    libraryType: LibraryType? = null,
+    localProvided: Boolean = false,
+  ) = DetailedItem(
+    id = id,
+    title = "Test Book",
+    subtitle = null,
+    author = "Author",
+    authors = emptyList(),
+    narrator = null,
+    publisher = null,
+    series = emptyList(),
+    year = null,
+    abstract = null,
+    files = emptyList(),
+    chapters = chapters,
+    progress = null,
+    libraryId = "lib-1",
+    libraryType = libraryType,
+    localProvided = localProvided,
+    createdAt = 0L,
+    updatedAt = 0L,
+  )
 }

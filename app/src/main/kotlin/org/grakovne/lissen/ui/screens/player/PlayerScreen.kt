@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +44,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +65,23 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import coil3.ImageLoader
 import org.grakovne.lissen.R
+import org.grakovne.lissen.content.ordering.ReorderPlanner
 import org.grakovne.lissen.domain.DetailedItem
+import org.grakovne.lissen.domain.FinishedSuggestionSource
+import org.grakovne.lissen.domain.LibraryType
+import org.grakovne.lissen.domain.SeekTime
+import org.grakovne.lissen.playback.autoskip.AutoSkipConfiguration
 import org.grakovne.lissen.ui.adaptive.isWideLayout
+import org.grakovne.lissen.ui.components.AdaptiveHeadingText
+import org.grakovne.lissen.ui.components.BookCoverKey
 import org.grakovne.lissen.ui.icons.Search
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.ui.screens.player.composable.BookCover
 import org.grakovne.lissen.ui.screens.player.composable.BookmarksComposable
+import org.grakovne.lissen.ui.screens.player.composable.FinishedBookSuggestionComposable
 import org.grakovne.lissen.ui.screens.player.composable.MediaDetailComposable
 import org.grakovne.lissen.ui.screens.player.composable.NavigationBarComposable
+import org.grakovne.lissen.ui.screens.player.composable.PlayerSettingsComposable
 import org.grakovne.lissen.ui.screens.player.composable.PlayingQueueComposable
 import org.grakovne.lissen.ui.screens.player.composable.TrackControlComposable
 import org.grakovne.lissen.ui.screens.player.composable.TrackDetailsComposable
@@ -82,11 +93,27 @@ import org.grakovne.lissen.ui.screens.player.composable.placeholder.NavigationBa
 import org.grakovne.lissen.ui.screens.player.composable.placeholder.PlayingQueuePlaceholderComposable
 import org.grakovne.lissen.ui.screens.player.composable.placeholder.TrackControlPlaceholderComposable
 import org.grakovne.lissen.ui.screens.player.composable.placeholder.TrackDetailsPlaceholderComposable
+import org.grakovne.lissen.ui.screens.player.composable.primaryAuthorName
 import org.grakovne.lissen.ui.screens.player.composable.provideChapterNumberTitle
+import org.grakovne.lissen.ui.screens.player.composable.seriesName
 import org.grakovne.lissen.viewmodel.CachingModelView
-import org.grakovne.lissen.viewmodel.LibraryViewModel
+import org.grakovne.lissen.viewmodel.FinishedSuggestionViewModel
+import org.grakovne.lissen.viewmodel.PlaybackSettingsViewModel
 import org.grakovne.lissen.viewmodel.PlayerViewModel
-import org.grakovne.lissen.viewmodel.SettingsViewModel
+
+internal data class PlayerContentState(
+  val book: DetailedItem?,
+  val ready: Boolean,
+)
+
+internal fun resolvePlayerContent(
+  requestedBookId: String,
+  loadedBook: DetailedItem?,
+  playbackReady: Boolean,
+): PlayerContentState {
+  val requestedBook = loadedBook?.takeIf { it.id == requestedBookId }
+  return PlayerContentState(book = requestedBook, ready = requestedBook != null && playbackReady)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,6 +124,7 @@ fun PlayerScreen(
   bookTitle: String,
   bookSubtitle: String?,
   playInstantly: Boolean,
+  chapterId: String? = null,
 ) {
   val context = LocalContext.current
 
@@ -104,16 +132,22 @@ fun PlayerScreen(
 
   val cachingModelView: CachingModelView = hiltViewModel()
   val playerViewModel: PlayerViewModel = hiltViewModel()
-  val libraryViewModel: LibraryViewModel = hiltViewModel()
-  val settingsViewModel: SettingsViewModel = hiltViewModel()
+  val playbackSettingsViewModel: PlaybackSettingsViewModel = hiltViewModel()
+  val finishedSuggestionViewModel: FinishedSuggestionViewModel = hiltViewModel()
 
   val titleTextStyle = typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
 
-  val playingBook by playerViewModel.book.collectAsState()
-  val isPlaybackReady by playerViewModel.isPlaybackReady.collectAsState()
+  val loadedBook by playerViewModel.book.collectAsState()
+  val playbackReady by playerViewModel.isPlaybackReady.collectAsState()
   val playingQueueExpanded by playerViewModel.playingQueueExpanded.collectAsState()
   val searchRequested by playerViewModel.searchRequested.collectAsState()
   val preparingError by playerViewModel.preparingError.collectAsState()
+  val finishedBook by finishedSuggestionViewModel.finishedBook.collectAsState()
+  val finishedSuggestion by finishedSuggestionViewModel.suggestion.collectAsState()
+
+  val playerContent = resolvePlayerContent(bookId, loadedBook, playbackReady)
+  val playingBook = playerContent.book
+  val isPlaybackReady = playerContent.ready
 
   val view = LocalView.current
   val bufferingAnnouncement = stringResource(R.string.a11y_buffering)
@@ -135,8 +169,21 @@ fun PlayerScreen(
 
   var itemDetailsSelected by remember { mutableStateOf(false) }
   var bookmarksSelected by remember { mutableStateOf(false) }
+  var settingsSelected by remember { mutableStateOf(false) }
 
-  val libraryType by libraryViewModel.preferredLibraryType.collectAsState()
+  val preferredLibraryType by playerViewModel.preferredLibraryType.collectAsState()
+  val seekTime by playbackSettingsViewModel.seekTime.collectAsState()
+
+  val libraryType = playingBook?.libraryType ?: preferredLibraryType
+
+  LaunchedEffect(finishedBook?.id) {
+    finishedBook?.id?.let(finishedSuggestionViewModel::load)
+  }
+
+  val episodeOrdering by remember(bookId) { playerViewModel.episodeOrdering(bookId) }.collectAsState(initial = null)
+  val autoSkip by remember(bookId) { playerViewModel.autoSkip(bookId) }.collectAsState(initial = AutoSkipConfiguration.disabled)
+
+  val sortable = isSortable(playingBook, preferredLibraryType)
 
   val screenTitle =
     when {
@@ -164,38 +211,35 @@ fun PlayerScreen(
 
   val lifecycle = LocalLifecycleOwner.current.lifecycle
 
+  var firstEntry by rememberSaveable { mutableStateOf(true) }
+
   LaunchedEffect(Unit) {
-    val needsPreparation =
-      playingItemChanged(bookId, playingBook) || cachePolicyChanged(cachingModelView, playingBook)
+    val useLocalCache = cachingModelView.localCacheUsing()
+    val needsPreparation = playerViewModel.requiresBookPreparation(bookId, useLocalCache)
 
     if (needsPreparation) {
-      if (settingsViewModel.hasCredentials().not()) {
+      if (playerViewModel.hasCredentials().not()) {
         navController.showLogin()
         return@LaunchedEffect
       }
-
-      playerViewModel.clearPrepared()
     }
 
     lifecycle.withResumed {}
 
-    if (needsPreparation) {
-      playerViewModel.preparePlayback(bookId)
-    }
-
-    if (playInstantly) {
-      playerViewModel.prepareAndPlay()
-    }
+    playerViewModel.openBook(
+      bookId = bookId,
+      libraryType = playingBook?.takeIf { it.id == bookId }?.libraryType ?: preferredLibraryType,
+      useLocalCache = useLocalCache,
+      playInstantly = playInstantly && firstEntry,
+      chapterId = chapterId.takeIf { firstEntry },
+    )
+    firstEntry = false
   }
 
   LaunchedEffect(playingQueueExpanded) {
     if (playingQueueExpanded.not()) {
       playerViewModel.dismissSearch()
     }
-  }
-
-  LaunchedEffect(playingBook) {
-    playerViewModel.updateBookmarks()
   }
 
   Scaffold(
@@ -224,7 +268,7 @@ fun PlayerScreen(
                 Row {
                   if (queueControlsVisible) {
                     IconButton(
-                      onClick = { playerViewModel.requestSearch() },
+                      onClick = { if (isPlaybackReady) playerViewModel.requestSearch() },
                       modifier = Modifier.padding(end = 4.dp),
                     ) {
                       Icon(
@@ -242,16 +286,21 @@ fun PlayerScreen(
                           bookmarksSelected = true
                         }
                       },
-                      modifier = Modifier.padding(end = 4.dp),
+                      modifier =
+                        Modifier
+                          .padding(end = 4.dp)
+                          .testTag("playerBookmarksButton"),
                     ) {
                       Icon(
                         imageVector = Icons.Outlined.Bookmarks,
                         contentDescription = null,
                       )
                     }
+                  }
 
+                  if (bookActionsVisible) {
                     IconButton(
-                      onClick = { itemDetailsSelected = true },
+                      onClick = { if (isPlaybackReady) itemDetailsSelected = true },
                       modifier =
                         Modifier
                           .padding(end = 4.dp)
@@ -263,17 +312,30 @@ fun PlayerScreen(
                       )
                     }
                   }
+
+                  IconButton(
+                    onClick = { if (isPlaybackReady) settingsSelected = true },
+                    modifier =
+                      Modifier
+                        .padding(end = 4.dp)
+                        .testTag("playerSettingsButton"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.Settings,
+                      contentDescription = stringResource(R.string.a11y_settings),
+                    )
+                  }
                 }
               }
             }
           }
         },
         title = {
-          Text(
+          AdaptiveHeadingText(
             text = screenTitle,
-            style = titleTextStyle,
+            largeStyle = titleTextStyle,
+            smallStyle = typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = colorScheme.onSurface,
-            maxLines = 1,
             modifier =
               Modifier
                 .fillMaxWidth()
@@ -298,16 +360,13 @@ fun PlayerScreen(
       if (playingBook == null || isPlaybackReady.not()) {
         NavigationBarPlaceholderComposable(libraryType = libraryType)
       } else {
-        playingBook
-          ?.let {
-            NavigationBarComposable(
-              book = it,
-              playerViewModel = playerViewModel,
-              contentCachingModelView = cachingModelView,
-              navController = navController,
-              libraryType = libraryType,
-            )
-          }
+        NavigationBarComposable(
+          book = playingBook,
+          playerViewModel = playerViewModel,
+          contentCachingModelView = cachingModelView,
+          navController = navController,
+          libraryType = libraryType,
+        )
       }
     },
     modifier = Modifier.systemBarsPadding(),
@@ -325,9 +384,9 @@ fun PlayerScreen(
             playingBook = playingBook,
             bookTitle = bookTitle,
             playerViewModel = playerViewModel,
-            libraryViewModel = libraryViewModel,
+            libraryType = libraryType,
             imageLoader = imageLoader,
-            settingsViewModel = settingsViewModel,
+            seekTime = seekTime,
             modifier =
               Modifier
                 .weight(0.45f)
@@ -338,7 +397,7 @@ fun PlayerScreen(
           PlayerQueueSection(
             isPlaybackReady = isPlaybackReady,
             playingBook = playingBook,
-            libraryViewModel = libraryViewModel,
+            libraryType = libraryType,
             cachingModelView = cachingModelView,
             playerViewModel = playerViewModel,
             forceExpanded = true,
@@ -367,8 +426,8 @@ fun PlayerScreen(
               bookSubtitle = bookSubtitle,
               playerViewModel = playerViewModel,
               imageLoader = imageLoader,
-              libraryViewModel = libraryViewModel,
-              settingsViewModel = settingsViewModel,
+              libraryType = libraryType,
+              seekTime = seekTime,
             )
           }
 
@@ -377,7 +436,7 @@ fun PlayerScreen(
           PlayerQueueSection(
             isPlaybackReady = isPlaybackReady,
             playingBook = playingBook,
-            libraryViewModel = libraryViewModel,
+            libraryType = libraryType,
             cachingModelView = cachingModelView,
             playerViewModel = playerViewModel,
           )
@@ -390,7 +449,7 @@ fun PlayerScreen(
     MediaDetailComposable(
       playingBook = playingBook,
       playingViewModel = playerViewModel,
-      settingsViewModel = settingsViewModel,
+      libraryType = libraryType,
       onDismissRequest = { itemDetailsSelected = false },
       navController = navController,
     )
@@ -402,6 +461,45 @@ fun PlayerScreen(
       onDismissRequest = { bookmarksSelected = false },
     )
   }
+
+  if (settingsSelected) {
+    val canReorder = remember(isPlaybackReady, playingBook, bookId) { playerViewModel.canReorderPlayingItem(bookId) }
+
+    PlayerSettingsComposable(
+      ordering = episodeOrdering,
+      orderingVisible = sortable,
+      orderingEnabled = canReorder,
+      onOrderingChanged = { playerViewModel.setEpisodeOrdering(bookId, it) },
+      autoSkip = autoSkip,
+      onAutoSkipChanged = { playerViewModel.setAutoSkip(bookId, it) },
+      onDismissRequest = { settingsSelected = false },
+      navController = navController,
+    )
+  }
+
+  finishedBook?.takeIf { it.id == bookId }?.let { book ->
+    finishedSuggestion?.let { suggestion ->
+      FinishedBookSuggestionComposable(
+        book = book,
+        suggestion = suggestion,
+        imageLoader = imageLoader,
+        coverModel = BookCoverKey(book.id),
+        onDismiss = finishedSuggestionViewModel::dismiss,
+        onSeeAll = {
+          finishedSuggestionViewModel.dismiss()
+          when (suggestion.source) {
+            FinishedSuggestionSource.SERIES -> navController.showLinkedSearch(book.seriesName())
+            FinishedSuggestionSource.AUTHOR -> navController.showLinkedSearch(book.primaryAuthorName())
+            FinishedSuggestionSource.LIBRARY -> navController.showLibrary()
+          }
+        },
+        onCandidateClick = { candidate ->
+          finishedSuggestionViewModel.dismiss()
+          navController.showPlayer(candidate.id, candidate.title, candidate.subtitle, startInstantly = true)
+        },
+      )
+    }
+  }
 }
 
 @Composable
@@ -411,8 +509,8 @@ private fun PlayerArtworkAndControls(
   bookSubtitle: String?,
   playerViewModel: PlayerViewModel,
   imageLoader: ImageLoader,
-  libraryViewModel: LibraryViewModel,
-  settingsViewModel: SettingsViewModel,
+  libraryType: LibraryType,
+  seekTime: SeekTime,
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -425,20 +523,20 @@ private fun PlayerArtworkAndControls(
       TrackDetailsComposable(
         viewModel = playerViewModel,
         imageLoader = imageLoader,
-        libraryViewModel = libraryViewModel,
+        libraryType = libraryType,
       )
     }
 
     if (!isPlaybackReady) {
       TrackControlPlaceholderComposable(
         modifier = Modifier,
-        settingsViewModel = settingsViewModel,
+        seekTime = seekTime,
       )
     } else {
       TrackControlComposable(
         viewModel = playerViewModel,
         modifier = Modifier,
-        settingsViewModel = settingsViewModel,
+        seekTime = seekTime,
       )
     }
   }
@@ -450,9 +548,9 @@ private fun PlayerArtworkAndControlsWide(
   playingBook: DetailedItem?,
   bookTitle: String,
   playerViewModel: PlayerViewModel,
-  libraryViewModel: LibraryViewModel,
+  libraryType: LibraryType,
   imageLoader: ImageLoader,
-  settingsViewModel: SettingsViewModel,
+  seekTime: SeekTime,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -511,7 +609,7 @@ private fun PlayerArtworkAndControlsWide(
           provideChapterNumberTitle(
             currentTrackIndex = currentChapterIndex,
             book = playingBook,
-            libraryType = libraryViewModel.fetchPreferredLibraryType(),
+            libraryType = libraryType,
             context = context,
           ),
         style = typography.bodyMedium,
@@ -532,12 +630,12 @@ private fun PlayerArtworkAndControlsWide(
       TrackControlComposable(
         viewModel = playerViewModel,
         modifier = Modifier,
-        settingsViewModel = settingsViewModel,
+        seekTime = seekTime,
       )
     } else {
       TrackControlPlaceholderComposable(
         modifier = Modifier,
-        settingsViewModel = settingsViewModel,
+        seekTime = seekTime,
       )
     }
   }
@@ -547,7 +645,7 @@ private fun PlayerArtworkAndControlsWide(
 private fun PlayerQueueSection(
   isPlaybackReady: Boolean,
   playingBook: DetailedItem?,
-  libraryViewModel: LibraryViewModel,
+  libraryType: LibraryType,
   cachingModelView: CachingModelView,
   playerViewModel: PlayerViewModel,
   modifier: Modifier = Modifier,
@@ -556,21 +654,21 @@ private fun PlayerQueueSection(
   when {
     isPlaybackReady.not() -> {
       PlayingQueuePlaceholderComposable(
-        libraryViewModel = libraryViewModel,
+        libraryType = libraryType,
         modifier = modifier,
       )
     }
 
     playingBook?.chapters.isNullOrEmpty() -> {
       PlayingQueueFallbackComposable(
-        libraryViewModel = libraryViewModel,
+        libraryType = libraryType,
         modifier = modifier,
       )
     }
 
     else -> {
       PlayingQueueComposable(
-        libraryViewModel = libraryViewModel,
+        libraryType = libraryType,
         cachingModelView = cachingModelView,
         viewModel = playerViewModel,
         modifier = modifier,
@@ -636,12 +734,11 @@ fun InfoRow(
   }
 }
 
-private fun playingItemChanged(
-  item: String,
-  playingBook: DetailedItem?,
-) = item != playingBook?.id
-
-private fun cachePolicyChanged(
-  cachingModelView: CachingModelView,
-  playingBook: DetailedItem?,
-) = cachingModelView.localCacheUsing() != playingBook?.localProvided
+internal fun isSortable(
+  requestedBook: DetailedItem?,
+  preferredLibraryType: LibraryType?,
+): Boolean =
+  when (requestedBook) {
+    null -> preferredLibraryType == LibraryType.PODCAST
+    else -> ReorderPlanner.supportsReorder(requestedBook)
+  }

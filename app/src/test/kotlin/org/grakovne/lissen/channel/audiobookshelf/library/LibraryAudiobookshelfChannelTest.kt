@@ -2,41 +2,63 @@ package org.grakovne.lissen.channel.audiobookshelf.library
 
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.grakovne.lissen.channel.audiobookshelf.common.api.AudioBookshelfRepository
+import org.grakovne.lissen.channel.audiobookshelf.common.api.encodeLibraryFilter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryListResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryPageResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibraryFilteringRequestConverter
+import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibraryOrderingRequestConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.converter.LibrarySearchItemsConverter
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryItem
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryItemsResponse
 import org.grakovne.lissen.channel.audiobookshelf.library.model.LibraryMetadata
 import org.grakovne.lissen.channel.audiobookshelf.library.model.Media
+import org.grakovne.lissen.channel.common.LibraryFilters
 import org.grakovne.lissen.channel.common.OperationError
 import org.grakovne.lissen.channel.common.OperationResult
+import org.grakovne.lissen.common.LibraryGrouping
+import org.grakovne.lissen.common.LibraryOrderingConfiguration
+import org.grakovne.lissen.common.LibraryOrderingDirection
+import org.grakovne.lissen.common.LibraryOrderingOption
+import org.grakovne.lissen.persistence.preferences.LibraryPreferences
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 
 class LibraryAudiobookshelfChannelTest {
   private val repository = mockk<AudioBookshelfRepository>()
+  private val preferences =
+    mockk<LibraryPreferences>(relaxed = true) {
+      every { getLibraryOrdering() } returns LibraryOrderingConfiguration.default
+    }
 
   private val channel =
     LibraryAudiobookshelfChannel(
       hostProvider = mockk(relaxed = true),
       repository = repository,
       recentListeningResponseConverter = mockk(relaxed = true),
-      preferences = mockk(relaxed = true),
+      preferences = preferences,
       syncService = mockk(relaxed = true),
       sessionResponseConverter = mockk(relaxed = true),
       libraryResponseConverter = mockk(relaxed = true),
       connectionInfoResponseConverter = mockk(relaxed = true),
       bookmarksResponseConverter = mockk(relaxed = true),
       bookmarkItemResponseConverter = mockk(relaxed = true),
-      libraryOrderingRequestConverter = mockk(relaxed = true),
-      libraryFilteringRequestConverter = mockk(relaxed = true),
-      libraryPageResponseConverter = mockk(relaxed = true),
+      offlineSessionRequestConverter = mockk(relaxed = true),
+      localSessionSyncResponseConverter = mockk(relaxed = true),
+      libraryOrderingRequestConverter = LibraryOrderingRequestConverter(),
+      libraryFilteringRequestConverter = LibraryFilteringRequestConverter(),
+      libraryPageResponseConverter = LibraryPageResponseConverter(),
       libraryAuthorsResponseConverter = mockk(relaxed = true),
+      libraryStatsResponseConverter = mockk(relaxed = true),
+      libraryNarratorsResponseConverter = mockk(relaxed = true),
       bookResponseConverter = mockk(relaxed = true),
       librarySearchItemsConverter = LibrarySearchItemsConverter(),
+      libraryListResponseConverter = LibraryListResponseConverter(),
+      libraryPlaylistsResponseConverter = mockk(relaxed = true),
     )
 
   @Test
@@ -92,6 +114,118 @@ class LibraryAudiobookshelfChannelTest {
       assertInstanceOf(OperationResult.Error::class.java, result)
       assertEquals(OperationError.NetworkError, (result as OperationResult.Error).code)
       coVerify(exactly = 0) { repository.fetchSeriesItems(LIBRARY, SERIES, any(), 2) }
+    }
+
+  @Test
+  fun `fetchGenreBooks filters by the base64 genre and collects every page`() =
+    runBlocking {
+      val filter = "genres.0JTQtdGC0LXQutGC0LjQsg=="
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), filter) } returns page((1..20).map { "b$it" }, total = 24)
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 1, any(), any(), filter) } returns page((21..24).map { "b$it" }, total = 24)
+
+      val result = channel.fetchGenreBooks(LIBRARY, "Детектив") as OperationResult.Success
+
+      assertEquals((1..24).map { "b$it" }, result.data.map { it.id })
+      coVerify(exactly = 0) { repository.fetchLibraryItems(LIBRARY, any(), 2, any(), any(), any()) }
+    }
+
+  @Test
+  fun `fetchNarratorBooks filters by the base64 narrator`() =
+    runBlocking {
+      val filter = "narrators.U3RlcGhlbiBGcnk="
+      coEvery { repository.fetchLibraryItems(LIBRARY, any(), 0, any(), any(), filter) } returns page(listOf("b1"), total = 1)
+
+      val result = channel.fetchNarratorBooks(LIBRARY, "Stephen Fry") as OperationResult.Success
+
+      assertEquals(listOf("b1"), result.data.map { it.id })
+    }
+
+  @Test
+  fun `fetchLibrary without grouping and hide completed on asks the server for unfinished books`() =
+    runBlocking {
+      every { preferences.getHideCompleted() } returns true
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), any(), any()) } returns page(listOf("b1"), total = 1)
+
+      channel.fetchLibrary(LIBRARY, 20, 0, LibraryGrouping.NONE)
+
+      coVerify(exactly = 1) {
+        repository.fetchLibraryItems(
+          LIBRARY,
+          20,
+          0,
+          any(),
+          any(),
+          encodeLibraryFilter(LibraryFilters.PROGRESS, LibraryFilters.NOT_FINISHED),
+          false,
+        )
+      }
+    }
+
+  @Test
+  fun `fetchLibrary grouped by series with hide completed on collapses series and sends no progress filter`() =
+    runBlocking {
+      every { preferences.getHideCompleted() } returns true
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), any(), any()) } returns page(listOf("b1"), total = 1)
+
+      channel.fetchLibrary(LIBRARY, 20, 0, LibraryGrouping.SERIES)
+
+      coVerify(exactly = 1) { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), null, true) }
+    }
+
+  @Test
+  fun `fetchBooks with ordering override asks the server for addedAt descending`() =
+    runBlocking {
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), any(), any()) } returns page(listOf("b1"), total = 1)
+
+      channel.fetchBooks(
+        libraryId = LIBRARY,
+        pageSize = 20,
+        pageNumber = 0,
+        extraFilter = null,
+        ordering = LibraryOrderingConfiguration(LibraryOrderingOption.CREATED_AT, LibraryOrderingDirection.DESCENDING),
+      )
+
+      coVerify(exactly = 1) {
+        repository.fetchLibraryItems(LIBRARY, 20, 0, "addedAt", "1", null, false)
+      }
+    }
+
+  @Test
+  fun `fetchBooks without ordering keeps the configured ordering`() =
+    runBlocking {
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), any(), any()) } returns page(listOf("b1"), total = 1)
+
+      channel.fetchBooks(libraryId = LIBRARY, pageSize = 20, pageNumber = 0, extraFilter = null, ordering = null)
+
+      coVerify(exactly = 1) {
+        repository.fetchLibraryItems(LIBRARY, 20, 0, "media.metadata.title", "0", null, false)
+      }
+    }
+
+  @Test
+  fun `fetchBooks for a series keeps sequence sorting even with an ordering override`() =
+    runBlocking {
+      coEvery { repository.fetchLibraryItems(LIBRARY, 20, 0, any(), any(), any(), any()) } returns page(listOf("b1"), total = 1)
+
+      channel.fetchBooks(
+        libraryId = LIBRARY,
+        pageSize = 20,
+        pageNumber = 0,
+        extraFilter = LibraryFilters.SERIES to "series-1",
+        ordering = LibraryOrderingConfiguration(LibraryOrderingOption.CREATED_AT, LibraryOrderingDirection.DESCENDING),
+      )
+
+      coVerify(exactly = 1) {
+        repository.fetchLibraryItems(
+          LIBRARY,
+          20,
+          0,
+          "sequence",
+          "0",
+          encodeLibraryFilter(LibraryFilters.SERIES, "series-1"),
+          false,
+        )
+      }
     }
 
   private fun page(

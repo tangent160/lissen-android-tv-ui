@@ -9,7 +9,11 @@ import org.grakovne.lissen.channel.audiobookshelf.common.api.podcast.AudioBooksh
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.BookmarkItemResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.BookmarksResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.ConnectionInfoResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryListResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryPlaylistsResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.LibraryResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.LocalSessionSyncResponseConverter
+import org.grakovne.lissen.channel.audiobookshelf.common.converter.OfflineSessionRequestConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.PlaybackSessionResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.common.converter.RecentListeningResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.podcast.converter.PodcastOrderingRequestConverter
@@ -17,8 +21,11 @@ import org.grakovne.lissen.channel.audiobookshelf.podcast.converter.PodcastPageR
 import org.grakovne.lissen.channel.audiobookshelf.podcast.converter.PodcastResponseConverter
 import org.grakovne.lissen.channel.audiobookshelf.podcast.converter.PodcastSearchItemsConverter
 import org.grakovne.lissen.channel.common.OperationResult
+import org.grakovne.lissen.common.LibraryGrouping
+import org.grakovne.lissen.common.LibraryOrderingConfiguration
 import org.grakovne.lissen.domain.Book
 import org.grakovne.lissen.domain.DetailedItem
+import org.grakovne.lissen.domain.LibraryEntry
 import org.grakovne.lissen.domain.LibraryType
 import org.grakovne.lissen.domain.PagedItems
 import org.grakovne.lissen.domain.PlaybackSession
@@ -36,14 +43,18 @@ class PodcastAudiobookshelfChannel
     preferences: LibraryPreferences,
     syncService: AudioBookshelfPodcastSyncService,
     sessionResponseConverter: PlaybackSessionResponseConverter,
+    libraryListResponseConverter: LibraryListResponseConverter,
     libraryResponseConverter: LibraryResponseConverter,
     connectionInfoResponseConverter: ConnectionInfoResponseConverter,
     bookmarksResponseConverter: BookmarksResponseConverter,
     bookmarkItemResponseConverter: BookmarkItemResponseConverter,
+    offlineSessionRequestConverter: OfflineSessionRequestConverter,
+    localSessionSyncResponseConverter: LocalSessionSyncResponseConverter,
     private val podcastOrderingRequestConverter: PodcastOrderingRequestConverter,
     private val podcastPageResponseConverter: PodcastPageResponseConverter,
     private val podcastResponseConverter: PodcastResponseConverter,
     private val podcastSearchItemsConverter: PodcastSearchItemsConverter,
+    libraryPlaylistsResponseConverter: LibraryPlaylistsResponseConverter,
   ) : AudiobookshelfChannel(
       hostProvider = hostProvider,
       dataRepository = dataRepository,
@@ -52,18 +63,35 @@ class PodcastAudiobookshelfChannel
       preferences = preferences,
       syncService = syncService,
       libraryResponseConverter = libraryResponseConverter,
+      libraryListResponseConverter = libraryListResponseConverter,
       connectionInfoResponseConverter = connectionInfoResponseConverter,
       bookmarksResponseConverter = bookmarksResponseConverter,
       bookmarkItemResponseConverter = bookmarkItemResponseConverter,
+      offlineSessionRequestConverter = offlineSessionRequestConverter,
+      localSessionSyncResponseConverter = localSessionSyncResponseConverter,
+      libraryPlaylistsResponseConverter = libraryPlaylistsResponseConverter,
     ) {
     override fun getLibraryType() = LibraryType.PODCAST
+
+    override suspend fun fetchLibrary(
+      libraryId: String,
+      pageSize: Int,
+      pageNumber: Int,
+      libraryGrouping: LibraryGrouping,
+    ): OperationResult<PagedItems<LibraryEntry>> =
+      when (libraryGrouping) {
+        LibraryGrouping.PLAYLIST -> fetchPlaylists(libraryId = libraryId, pageSize = pageSize, pageNumber = pageNumber)
+        else -> super.fetchLibrary(libraryId, pageSize, pageNumber, libraryGrouping)
+      }
 
     override suspend fun fetchBooks(
       libraryId: String,
       pageSize: Int,
       pageNumber: Int,
+      extraFilter: Pair<String, String>?,
+      ordering: LibraryOrderingConfiguration?,
     ): OperationResult<PagedItems<Book>> {
-      val (option, direction) = podcastOrderingRequestConverter.apply(preferences.getLibraryOrdering())
+      val (option, direction) = podcastOrderingRequestConverter.apply(ordering ?: preferences.getLibraryOrdering())
 
       return dataRepository
         .fetchPodcastItems(
@@ -131,6 +159,10 @@ class PodcastAudiobookshelfChannel
 
         async { dataRepository.fetchPodcastItem(bookId) }
           .await()
-          .map { podcastResponseConverter.apply(it, mediaProgress.await() ?: emptyList()) }
+          .map { item ->
+            podcastResponseConverter
+              .apply(item, mediaProgress.await() ?: emptyList())
+              .copy(playlists = fetchItemPlaylists(libraryId = item.libraryId, itemId = item.id))
+          }
       }
   }

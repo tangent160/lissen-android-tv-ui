@@ -101,8 +101,7 @@ class CalculateChapterPositionTest {
 
     @Test
     fun `position at boundary of first chapter`() = assertCorrectIndexAndPosition(book, 99.95, 1, 99.95 - 100.0)
-    // Note: 99.95 >= 100.0 - 0.1, so it falls through to chapter 1
-    // chapterPosition = 99.95 - 100.0 = -0.05 — let's verify original behavior
+    // 99.95 >= 100 - 0.1 falls through to chapter 1 with offset -0.05: kept as is
 
     @Test
     fun `position exactly at chapter boundary`() = assertCorrectIndexAndPosition(book, 100.0, 1, 0.0)
@@ -115,6 +114,15 @@ class CalculateChapterPositionTest {
 
     @Test
     fun `position at end`() = assertCorrectIndexAndPosition(book, 200.0, 1, 0.0)
+  }
+
+  @Nested
+  inner class ExtendedLastChapter {
+    // the last chapter runs to the end of the audio past its mark (#561): chapters [0,40] and [40,100]
+    private val book = createBook(40.0, 60.0)
+
+    @Test
+    fun `position in the tail resumes inside the last chapter`() = assertCorrectIndexAndPosition(book, 95.0, 1, 55.0)
   }
 
   @Nested
@@ -225,8 +233,6 @@ class CalculateChapterPositionTest {
     @Test
     fun `negative position`() {
       val book = createBook(50.0, 50.0)
-      // Negative position: should land in first chapter with negative offset
-      // Just verify consistency
       val pos = -5.0
       val (index, position) = calculateChapterIndexAndPosition(book, pos)
       Assertions.assertEquals(0, index)

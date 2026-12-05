@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.grakovne.lissen.R
@@ -51,6 +52,8 @@ fun DownloadsComposable(
   onRequestedStop: () -> Unit,
   onRequestedDrop: () -> Unit,
   onDismissRequest: () -> Unit,
+  seriesAvailable: Boolean = false,
+  onRequestedSeriesDownload: () -> Unit = {},
 ) {
   val context = LocalContext.current
 
@@ -81,7 +84,6 @@ fun DownloadsComposable(
             when (libraryType) {
               LibraryType.LIBRARY -> stringResource(R.string.downloads_menu_download_book)
               LibraryType.PODCAST -> stringResource(R.string.downloads_menu_download_podcast)
-              LibraryType.UNKNOWN -> stringResource(R.string.downloads_menu_download_unknown)
             },
           style = typography.bodyLarge,
         )
@@ -109,7 +111,6 @@ fun DownloadsComposable(
                     when (libraryType) {
                       LibraryType.LIBRARY -> stringResource(R.string.downloads_menu_download_option_next_chapters_label)
                       LibraryType.PODCAST -> stringResource(R.string.downloads_menu_download_option_next_episodes_label)
-                      LibraryType.UNKNOWN -> stringResource(R.string.downloads_menu_download_option_next_items_label)
                     },
                   style = typography.bodyMedium,
                   color = optionColor,
@@ -161,6 +162,22 @@ fun DownloadsComposable(
             }
           }
 
+          if (seriesAvailable && libraryType == LibraryType.LIBRARY) {
+            item {
+              HorizontalDivider()
+
+              DownloadOptionItem(
+                text = stringResource(R.string.downloads_menu_download_option_entire_series),
+                color = optionColor,
+                enabled = isForceCache.not(),
+                modifier = Modifier.testTag("downloadOptionEntireSeries"),
+              ) {
+                onRequestedSeriesDownload()
+                onDismissRequest()
+              }
+            }
+          }
+
           if (cachingInProgress) {
             item {
               HorizontalDivider()
@@ -185,7 +202,6 @@ fun DownloadsComposable(
                   when (libraryType) {
                     LibraryType.LIBRARY -> stringResource(R.string.downloads_menu_download_option_clear_chapters)
                     LibraryType.PODCAST -> stringResource(R.string.downloads_menu_download_option_clear_episodes)
-                    LibraryType.UNKNOWN -> stringResource(R.string.downloads_menu_download_option_clear_items)
                   },
                 color = colorScheme.error,
                 enabled = true,
@@ -206,6 +222,7 @@ private fun DownloadOptionItem(
   text: String,
   color: Color,
   enabled: Boolean,
+  modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
   ListItem(
@@ -219,7 +236,7 @@ private fun DownloadOptionItem(
       }
     },
     modifier =
-      Modifier
+      modifier
         .fillMaxWidth()
         .clickable(enabled = enabled, onClick = onClick),
   )

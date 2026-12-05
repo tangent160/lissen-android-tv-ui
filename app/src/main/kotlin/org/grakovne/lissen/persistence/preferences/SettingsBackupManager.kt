@@ -30,11 +30,13 @@ class SettingsBackupManager
         playbackSpeed = playback.getPlaybackSpeed(),
         volumeBoost = playback.getPlaybackVolumeBoost(),
         seekTime = playback.getSeekTime(),
+        rewindOnPause = playback.getRewindOnPause(),
         equalizer = playback.getEqualizer(),
         audioFocusLossPolicy = playback.getAudioFocusLossPolicy().name,
         softwareCodecsEnabled = playback.getSoftwareCodecsEnabled(),
         hideCompleted = library.getHideCompleted(),
-        libraryGrouping = library.getLibraryGrouping().name,
+        libraryGrouping = library.getLibraryGrouping(library.activeLibraryId()).name,
+        libraryGroupings = library.getLibraryGroupings().mapValues { (_, grouping) -> grouping.name },
         libraryOrdering = library.getLibraryOrdering(),
         autoDownloadOptionId = download.getAutoDownloadOption().makeId(),
         autoDownloadNetworkType = download.getAutoDownloadNetworkType().name,
@@ -43,6 +45,7 @@ class SettingsBackupManager
         downloadChaptersCount = download.getDownloadChaptersCount(),
         defaultSleepTimerType = timerDto?.type,
         defaultSleepTimerMinutes = timerDto?.minutes,
+        sleepTimerSettings = playback.getSleepTimerSettings(),
         crashReportingEnabled = diagnostics.getAcraEnabled(),
         activityLoggingEnabled = diagnostics.isActivityLoggingEnabled(),
         forceCacheEnabled = library.isForceCache(),
@@ -62,6 +65,7 @@ class SettingsBackupManager
       backup.playbackSpeed?.let { playback.savePlaybackSpeed(it) }
       backup.volumeBoost?.let { playback.savePlaybackVolumeBoost(it) }
       backup.seekTime?.let { playback.saveSeekTime(it) }
+      backup.rewindOnPause?.let { playback.saveRewindOnPause(it) }
       backup.equalizer?.let { playback.saveEqualizer(it) }
 
       backup.audioFocusLossPolicy
@@ -71,9 +75,20 @@ class SettingsBackupManager
       backup.softwareCodecsEnabled?.let { playback.saveSoftwareCodecsEnabled(it) }
       backup.hideCompleted?.let { library.saveHideCompleted(it) }
 
-      backup.libraryGrouping
-        ?.let { runCatching { LibraryGrouping.valueOf(it) }.getOrNull() }
-        ?.let { library.saveLibraryGrouping(it) }
+      val restoredGroupings =
+        backup.libraryGroupings
+          ?.mapNotNull { (libraryId, name) -> runCatching { LibraryGrouping.valueOf(name) }.getOrNull()?.let { libraryId to it } }
+          ?.toMap()
+
+      restoredGroupings?.let { library.saveLibraryGroupings(it) }
+
+      val activeLibraryId = library.activeLibraryId()
+
+      if (activeLibraryId != null && activeLibraryId !in restoredGroupings.orEmpty()) {
+        backup.libraryGrouping
+          ?.let { runCatching { LibraryGrouping.valueOf(it) }.getOrNull() }
+          ?.let { library.saveLibraryGrouping(activeLibraryId, it) }
+      }
 
       backup.libraryOrdering?.let { library.saveLibraryOrdering(it) }
       backup.autoDownloadOptionId?.let { download.saveAutoDownloadOption(it.makeDownloadOption()) }
@@ -93,6 +108,8 @@ class SettingsBackupManager
         val option = TimerOptionDto(type = backup.defaultSleepTimerType, minutes = backup.defaultSleepTimerMinutes).toTimerOption()
         playback.saveDefaultTimerOption(option)
       }
+
+      backup.sleepTimerSettings?.let { playback.saveSleepTimerSettings(it) }
 
       backup.crashReportingEnabled?.let { diagnostics.saveAcraEnabled(it) }
       backup.activityLoggingEnabled?.let { diagnostics.saveActivityLoggingEnabled(it) }

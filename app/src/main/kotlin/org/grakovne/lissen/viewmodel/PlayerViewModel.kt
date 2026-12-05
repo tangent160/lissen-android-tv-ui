@@ -5,16 +5,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.grakovne.lissen.common.EpisodeOrderingConfiguration
 import org.grakovne.lissen.domain.Bookmark
 import org.grakovne.lissen.domain.DetailedItem
+import org.grakovne.lissen.domain.LibraryType
 import org.grakovne.lissen.domain.PlayingChapter
 import org.grakovne.lissen.domain.TimerOption
+import org.grakovne.lissen.persistence.preferences.LibraryPreferences
 import org.grakovne.lissen.persistence.preferences.PlaybackPreferences
+import org.grakovne.lissen.persistence.preferences.SessionPreferences
 import org.grakovne.lissen.playback.MediaRepository
+import org.grakovne.lissen.playback.autoskip.AutoSkipConfiguration
+import org.grakovne.lissen.playback.autoskip.AutoSkipPreferences
 import timber.log.Timber
 import javax.inject.Inject
 
@@ -25,8 +36,29 @@ class PlayerViewModel
   constructor(
     private val mediaRepository: MediaRepository,
     private val preferences: PlaybackPreferences,
+    private val libraryPreferences: LibraryPreferences,
+    private val autoSkipPreferences: AutoSkipPreferences,
+    private val session: SessionPreferences,
   ) : ViewModel() {
     val book: StateFlow<DetailedItem?> = mediaRepository.playingBook
+
+    val preferredLibraryType: StateFlow<LibraryType> =
+      libraryPreferences.preferredLibraryTypeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), libraryPreferences.getPreferredLibraryType())
+
+    fun episodeOrdering(itemId: String): Flow<EpisodeOrderingConfiguration?> = libraryPreferences.episodeOrderingFlow.map { it[itemId] }
+
+    fun autoSkip(itemId: String): Flow<AutoSkipConfiguration> = autoSkipPreferences.flow(itemId)
+
+    fun setAutoSkip(
+      itemId: String,
+      configuration: AutoSkipConfiguration,
+    ) {
+      Timber.d("User action: setAutoSkip $configuration for $itemId")
+      autoSkipPreferences.save(itemId, configuration)
+
+      if (mediaRepository.playingBook.value?.id == itemId) mediaRepository.refreshTimer()
+    }
 
     val currentChapterIndex: StateFlow<Int> = mediaRepository.currentChapterIndex
     val currentChapterPosition: StateFlow<Double> = mediaRepository.currentChapterPosition
@@ -72,12 +104,17 @@ class PlayerViewModel
       viewModelScope.launch { mediaRepository.updateBookmarks() }
     }
 
-    fun updatePlayingItem() {
-      val playingItem = preferences.getPlayingItem()
+    fun hasCredentials() = session.hasCredentials()
 
-      when (playingItem?.id) {
-        null -> viewModelScope.launch { mediaRepository.clearPlayingBook() }
-        else -> viewModelScope.launch { mediaRepository.preparePlayback(playingItem.id) }
+    fun updatePlayingItem() {
+      if (mediaRepository.playingBook.value != null) {
+        return
+      }
+
+      val playingItem = preferences.getLastPlayingItem() ?: return
+
+      viewModelScope.launch {
+        mediaRepository.preparePlayback(playingItem.id, playingItem.libraryType)
       }
     }
 
@@ -111,14 +148,59 @@ class PlayerViewModel
       _searchToken.value = token
     }
 
-    fun clearPrepared() {
-      mediaRepository.clearPreparedItem()
-    }
-
-    fun preparePlayback(bookId: String) {
+    fun preparePlayback(
+      bookId: String,
+      libraryType: LibraryType? = null,
+    ) {
       viewModelScope.launch {
         mediaRepository.clearPreparedItem()
-        mediaRepository.preparePlayback(bookId)
+        mediaRepository.preparePlayback(bookId, libraryType)
+      }
+    }
+
+    fun requiresBookPreparation(
+      bookId: String,
+      useLocalCache: Boolean,
+    ): Boolean {
+      val currentBook = book.value
+      return currentBook?.id != bookId || currentBook.localProvided != useLocalCache
+    }
+
+    suspend fun openBook(
+      bookId: String,
+      libraryType: LibraryType?,
+      useLocalCache: Boolean,
+      playInstantly: Boolean,
+      chapterId: String? = null,
+    ) {
+      val currentBook = book.value
+      val preparationRequired = requiresBookPreparation(bookId, useLocalCache)
+
+      val canStart =
+        if (preparationRequired) {
+          val storedBook = preferences.getLastPlayingItem()?.takeIf { it.id == bookId }
+
+          mediaRepository.clearPreparedItem()
+          mediaRepository.preparePlayback(
+            bookId = bookId,
+            libraryType = currentBook?.takeIf { it.id == bookId }?.libraryType ?: storedBook?.libraryType ?: libraryType,
+            chapterId = chapterId,
+          )
+        } else {
+          chapterId
+            ?.let { id -> currentBook?.chapters?.firstOrNull { it.id == id } }
+            ?.let { chapter ->
+
+              mediaRepository.isPlaybackReady.first { it }
+              setChapter(chapter)
+            }
+          true
+        }
+
+      if (playInstantly && canStart) {
+        mediaRepository.playingBook.value
+          ?.takeIf { it.id == bookId }
+          ?.let(mediaRepository::prepareAndPlay)
       }
     }
 
@@ -175,9 +257,23 @@ class PlayerViewModel
       mediaRepository.togglePlayPause()
     }
 
-    fun prepareAndPlay() {
-      val playingBook = preferences.getPlayingItem() ?: return
-      mediaRepository.prepareAndPlay(playingBook)
+    fun canReorderPlayingItem(itemId: String): Boolean = mediaRepository.canReorderPlayingItem(itemId)
+
+    fun setEpisodeOrdering(
+      itemId: String,
+      configuration: EpisodeOrderingConfiguration,
+    ) {
+      Timber.d("User action: setEpisodeOrdering $configuration for $itemId")
+
+      val previous = libraryPreferences.getEpisodeOrdering(itemId)
+      libraryPreferences.saveEpisodeOrdering(itemId, configuration)
+
+      if (mediaRepository.reorderPlayingItem(itemId, configuration).not()) {
+        when (previous) {
+          null -> libraryPreferences.clearEpisodeOrdering(itemId)
+          else -> libraryPreferences.saveEpisodeOrdering(itemId, previous)
+        }
+      }
     }
 
     companion object {

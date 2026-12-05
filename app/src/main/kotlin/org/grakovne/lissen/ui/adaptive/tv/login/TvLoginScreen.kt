@@ -60,6 +60,7 @@ import org.grakovne.lissen.channel.common.AuthMethod
 import org.grakovne.lissen.channel.common.makeText
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
+import org.grakovne.lissen.ui.adaptive.tv.tvContentWidth
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.ui.screens.common.hasLocalNetworkPermission
 import org.grakovne.lissen.ui.screens.common.localNetworkPermission
@@ -173,7 +174,7 @@ fun TvLoginScreen(
     contentAlignment = Alignment.Center,
   ) {
     Column(
-      modifier = Modifier.width(520.dp),
+      modifier = Modifier.width(tvContentWidth(520.dp)),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

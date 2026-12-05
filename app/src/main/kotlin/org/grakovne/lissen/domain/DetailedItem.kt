@@ -13,20 +13,24 @@ data class DetailedItem(
   val author: String?,
   val authors: List<BookAuthor> = emptyList(),
   val narrator: String?,
+  val genres: List<String> = emptyList(),
   val publisher: String?,
   val series: List<BookSeries>,
+  val playlists: List<BookPlaylist>? = null,
   val year: String?,
   val abstract: String?,
   val files: List<BookFile>,
   val chapters: List<PlayingChapter>,
   val progress: MediaProgress?,
   val libraryId: String?,
+  val libraryType: LibraryType? = null,
   val localProvided: Boolean,
   val createdAt: Long,
   val updatedAt: Long,
 ) : Serializable {
   companion object {
-    fun DetailedItem.same(other: DetailedItem) = this.copy(progress = null) == other.copy(progress = null)
+    fun DetailedItem.same(other: DetailedItem) =
+      this.copy(progress = null, libraryType = null, playlists = null) == other.copy(progress = null, libraryType = null, playlists = null)
   }
 }
 
@@ -58,6 +62,11 @@ data class PlayingChapter(
   val end: Double,
   val title: String,
   val id: String,
+  val index: Int = 0,
+  val publishedAt: Long? = null,
+  val season: String? = null,
+  val episode: String? = null,
+  val fileName: String? = null,
 ) : Serializable
 
 @Keep
@@ -66,6 +75,15 @@ data class BookSeries(
   val serialNumber: String?,
   val name: String,
   val id: String? = null,
+) : Serializable
+
+@Keep
+@JsonClass(generateAdapter = true)
+data class BookPlaylist(
+  val id: String,
+  val name: String,
+  val position: Int,
+  val episodeId: String? = null,
 ) : Serializable
 
 @Keep
@@ -79,3 +97,6 @@ data class BookAuthor(
 enum class BookChapterState {
   FINISHED,
 }
+
+/** The series this item can be downloaded as a whole by: the first one with a name and a server id. */
+fun DetailedItem.downloadableSeries(): BookSeries? = series.firstOrNull { it.name.isNotBlank() && it.id.isNullOrBlank().not() }
