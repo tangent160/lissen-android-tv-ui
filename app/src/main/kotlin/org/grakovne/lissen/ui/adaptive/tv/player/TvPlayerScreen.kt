@@ -195,6 +195,18 @@ fun TvPlayerScreen(
     firstEntry = false
   }
 
+  // A start position from the library long-press panel: seek once the item is ready, then play.
+  LaunchedEffect(isPlaybackReady, playingBook?.id) {
+    val book = playingBook ?: return@LaunchedEffect
+    if (isPlaybackReady.not()) return@LaunchedEffect
+
+    TvPendingStart.take(book.id)?.let { position ->
+      val duration = book.chapters.sumOf { it.duration }
+      playerViewModel.setTotalPosition(position.coerceIn(0.0, duration.coerceAtLeast(0.0)))
+      if (playerViewModel.isPlaying.value.not()) playerViewModel.togglePlayPause()
+    }
+  }
+
   BackHandler(enabled = panel != null || activeSuggestion != null || playInstantly) {
     when {
       activeSuggestion != null -> finishedSuggestionViewModel.dismiss()

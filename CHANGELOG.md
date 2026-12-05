@@ -59,6 +59,14 @@ Based on upstream Lissen 1.13.6.
   no mini player.
 - The TV library asks for the notification permission, as the phone library does.
 - A "Nothing found" message for a TV library search with no results.
+- A long press on a book card in the TV library opens a side panel for that book. It works
+  in the grid, in every grouping shelf, and in the continue-listening row. The panel can:
+  - Play from the start, or start from a chapter (an episode), or from a typed time
+    (h.mm or h:mm, or a number of minutes).
+  - Show the item info and the downloads.
+  - List more books in the same series, by the same author, or by the same narrator.
+  - Mark a book as finished, reset its progress (with a confirm step), or remove it from
+    continue listening. These need the server, and are for books only.
 - TV settings entries for connection, sleep timer, appearance, and download settings.
 - Responsive TV layouts. Padding, cards, side panels, and form widths follow the window
   size, so the TV UI fits other densities, split screen, and picture-in-picture. Text
@@ -89,6 +97,8 @@ Based on upstream Lissen 1.13.6.
   library.
 - The TV player could show the previous book while the new one prepared. It also showed
   nothing when the item failed to load. It now shows a playback error.
+- Closing a TV library side panel lost the d-pad focus. The focus now goes back to the
+  last focused card.
 - Logout in the TV settings had no confirmation. It now needs a second, explicit step.
 - The TV login had no way to open the settings before login, so the connection settings
   (for example, custom headers or certificates) were not available. The login now has a

@@ -38,6 +38,7 @@ fun TvBookCard(
   imageLoader: ImageLoader,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  onLongClick: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
 
@@ -51,6 +52,7 @@ fun TvBookCard(
 
   Card(
     onClick = onClick,
+    onLongClick = onLongClick,
     modifier = modifier.width(TV_CARD_WIDTH),
     colors =
       CardDefaults.colors(

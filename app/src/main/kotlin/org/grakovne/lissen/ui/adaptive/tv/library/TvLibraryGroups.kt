@@ -46,6 +46,7 @@ internal fun TvLibraryEntryCard(
   expanded: Boolean,
   onBookClick: (Book) -> Unit,
   onGroupClick: () -> Unit,
+  onBookLongClick: (Book) -> Unit = {},
 ) {
   val context = LocalContext.current
 
@@ -71,6 +72,7 @@ internal fun TvLibraryEntryCard(
         subtitle = entry.book.author,
         imageLoader = imageLoader,
         onClick = { onBookClick(entry.book) },
+        onLongClick = { onBookLongClick(entry.book) },
       )
     }
 
@@ -134,6 +136,7 @@ internal fun TvGroupShelf(
   loading: Boolean,
   imageLoader: ImageLoader,
   navController: AppNavigationService,
+  onBookLongClick: (Book) -> Unit = {},
 ) {
   val title =
     when (entry) {
@@ -170,6 +173,7 @@ internal fun TvGroupShelf(
                   subtitle = item.book.author,
                   imageLoader = imageLoader,
                   onClick = { navController.showPlayer(item.book.id, item.book.title, item.book.subtitle) },
+                  onLongClick = { onBookLongClick(item.book) },
                 )
               }
 
@@ -187,6 +191,7 @@ internal fun TvGroupShelf(
                       chapterId = item.episodeId,
                     )
                   },
+                  onLongClick = { onBookLongClick(item.book) },
                 )
               }
             }
@@ -210,6 +215,7 @@ internal fun TvGroupShelf(
               subtitle = book.author,
               imageLoader = imageLoader,
               onClick = { navController.showPlayer(book.id, book.title, book.subtitle) },
+              onLongClick = { onBookLongClick(book) },
             )
           }
         }

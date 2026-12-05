@@ -63,6 +63,24 @@ does the newest-wins sync (see below). Back closes the options panel, then the s
 then moves the app to the background. An empty library shows the same message as the
 phone. A search with no match shows "Nothing found".
 
+**Long-press actions.** A long press on a book card opens a side panel for that book. This
+works in the grid, in every grouping shelf, and in the continue-listening row. A long press
+on a group card (series, author, genre, narrator, playlist) does nothing; a click opens its
+shelf. The panel has:
+
+- Play from the start.
+- Start from a chapter (an episode for a podcast).
+- Start from a time. Type `1.30`, `1:30`, `1:02:05`, or a number of minutes.
+- Info and downloads, the same as in the player.
+- More in the series, by the author, or by the narrator: a list of books to open.
+- Mark as finished, remove from continue listening, and reset the progress. Reset needs a
+  second, explicit step. These three are for books only, and need the server.
+
+If the book is loaded in the player, mark as finished unloads it, and reset moves it to
+0:00. A removal from continue listening cannot be undone in the app; the book comes back
+when you play it again. Back goes from a sub-page to the main page, then closes the panel,
+and the focus goes back to the card.
+
 **Player.** The player has the cover, a transport row, and a seekable progress bar. Press
 left or right on the focused progress bar to seek. The buttons open side panels:
 
@@ -135,6 +153,9 @@ The fork tracks upstream with as little friction as possible. The TV code lives 
 files. The few shared files that the fork touches are the manifest, the navigation
 dispatch, the dependency lists, the English `strings.xml`, and one added method (`forceSync`)
 in `PlaybackSynchronizationService`. Each one gets a small additive insertion only.
+The three progress actions of the library long-press panel (mark as finished, reset, remove
+from continue listening) are not in Lissen's API client. The TV code sends them itself with
+the app's signed-in HTTP client, so the shared API files stay unchanged.
 
 The changes stay in small, self-contained commits. Thus you can offer one piece upstream
 on its own. This `README-TV.md` belongs to the fork. It is separate from the upstream

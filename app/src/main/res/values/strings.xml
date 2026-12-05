@@ -318,4 +318,21 @@
     <string name="tv_settings_dim_immediately_on">On</string>
     <string name="tv_settings_dim_immediately_off">Off</string>
     <string name="tv_library_search_no_results">Nothing found</string>
+    <string name="tv_item_action_play_from_start">Play from the start</string>
+    <string name="tv_item_action_start_from_chapter">Start from a chapter</string>
+    <string name="tv_item_action_start_from_episode">Start from an episode</string>
+    <string name="tv_item_action_start_from_time">Start from a time</string>
+    <string name="tv_item_action_time_hint">Time (h.mm or h:mm)</string>
+    <string name="tv_item_action_time_invalid">Enter a time within the length of the item</string>
+    <string name="tv_item_action_start">Start</string>
+    <string name="tv_item_action_info">Info</string>
+    <string name="tv_item_action_more_in_series">More in this series</string>
+    <string name="tv_item_action_more_by_author">More by this author</string>
+    <string name="tv_item_action_more_by_narrator">More by this narrator</string>
+    <string name="tv_item_action_mark_finished">Mark as finished</string>
+    <string name="tv_item_action_remove_from_continue">Remove from continue listening</string>
+    <string name="tv_item_action_reset_progress">Reset progress</string>
+    <string name="tv_item_action_reset_confirm">Delete the progress for good</string>
+    <string name="tv_item_action_list_failed">The list did not load. Check the connection and try again.</string>
+    <string name="tv_item_action_failed">The server did not accept the change. Check the connection and try again.</string>
 </resources>

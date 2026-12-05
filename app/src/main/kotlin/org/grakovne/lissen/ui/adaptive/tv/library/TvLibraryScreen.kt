@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -114,6 +115,12 @@ fun TvLibraryScreen(
   val loadedBook by playerViewModel.book.collectAsState()
   val libraryGrouping by settingsViewModel.libraryGrouping.collectAsState(LibraryGrouping.NONE)
   var optionsVisible by remember { mutableStateOf(false) }
+  var actionTarget by remember { mutableStateOf<TvActionTarget?>(null) }
+
+  fun openActions(target: TvActionTarget) {
+    optionsVisible = false
+    actionTarget = target
+  }
 
   var refreshing by remember { mutableStateOf(false) }
   var currentLibraryId by rememberSaveable { mutableStateOf("") }
@@ -158,6 +165,18 @@ fun TvLibraryScreen(
       } finally {
         refreshing = false
       }
+    }
+  }
+
+  // Reloads the grid and the continue-listening row after a book's progress changed. The
+  // open shelves stay open, unlike after a library option change.
+  fun reloadAfterProgressChange() {
+    coroutineScope.launch {
+      refreshLibraryContent(
+        refreshPaging = library::refresh,
+        fetchLibraries = settingsViewModel::fetchLibraries,
+        fetchRecentListening = libraryViewModel::fetchRecentListening,
+      )
     }
   }
 
@@ -258,6 +277,15 @@ fun TvLibraryScreen(
     }
 
   val searchFieldFocusRequester = remember { FocusRequester() }
+  val gridFocusRequester = remember { FocusRequester() }
+
+  // A closed side panel took the focus with it: give it back to the last focused card.
+  val panelOpen = optionsVisible || actionTarget != null
+  var panelWasOpen by remember { mutableStateOf(false) }
+  LaunchedEffect(panelOpen) {
+    if (panelWasOpen && panelOpen.not()) runCatching { gridFocusRequester.requestFocus() }
+    panelWasOpen = panelOpen
+  }
   val focusManager = LocalFocusManager.current
 
   Column(
@@ -335,7 +363,12 @@ fun TvLibraryScreen(
 
       Spacer(modifier = Modifier.width(8.dp))
 
-      IconButton(onClick = { optionsVisible = !optionsVisible }) {
+      IconButton(
+        onClick = {
+          actionTarget = null
+          optionsVisible = !optionsVisible
+        },
+      ) {
         Icon(
           imageVector = Icons.Outlined.Tune,
           contentDescription = stringResource(R.string.library_quick_settings_grouping_title),
@@ -396,7 +429,12 @@ fun TvLibraryScreen(
         horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
         verticalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
         contentPadding = PaddingValues(bottom = TV_OVERSCAN_VERTICAL),
-        modifier = Modifier.weight(1f).fillMaxSize(),
+        modifier =
+          Modifier
+            .weight(1f)
+            .fillMaxSize()
+            .focusRequester(gridFocusRequester)
+            .focusRestorer(),
       ) {
         if (!searchRequested && recentBooks.isNotEmpty()) {
           item(key = "recent_title", span = { GridItemSpan(maxLineSpan) }) {
@@ -414,6 +452,7 @@ fun TvLibraryScreen(
                   subtitle = book.author,
                   imageLoader = imageLoader,
                   onClick = { navController.showPlayer(book.id, book.title, book.subtitle) },
+                  onLongClick = { openActions(TvActionTarget(book.id, book.title, book.subtitle)) },
                 )
               }
             }
@@ -469,6 +508,7 @@ fun TvLibraryScreen(
               expanded = entry.groupKey() in groups.expanded,
               onBookClick = { book -> navController.showPlayer(book.id, book.title, book.subtitle) },
               onGroupClick = { libraryViewModel.toggleGroup(entry) },
+              onBookLongClick = { book -> openActions(TvActionTarget(book.id, book.title, book.subtitle)) },
             )
           }
 
@@ -483,9 +523,30 @@ fun TvLibraryScreen(
               loading = groupKey in groups.loading,
               imageLoader = imageLoader,
               navController = navController,
+              onBookLongClick = { book -> openActions(TvActionTarget(book.id, book.title, book.subtitle)) },
             )
           }
         }
+      }
+
+      actionTarget?.let { target ->
+        TvItemActionsPanel(
+          target = target,
+          libraryType = libraryViewModel.fetchPreferredLibraryType(),
+          navController = navController,
+          libraryViewModel = libraryViewModel,
+          cachingModelView = cachingModelView,
+          onLinkedSearch = {
+            actionTarget = null
+            libraryViewModel.applyLinkedSearch(it)
+          },
+          onProgressChanged = { reloadAfterProgressChange() },
+          onDownloadsDropped = { droppedId ->
+            // Same as the player: the dropped item can no longer play from the cache.
+            if (playerViewModel.book.value?.id == droppedId) playerViewModel.clearPlayingBook()
+          },
+          onClose = { actionTarget = null },
+        )
       }
 
       if (optionsVisible) {

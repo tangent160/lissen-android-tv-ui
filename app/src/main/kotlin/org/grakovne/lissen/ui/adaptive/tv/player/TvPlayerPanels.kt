@@ -84,7 +84,7 @@ internal enum class TvPlayerPanel {
 }
 
 @Composable
-private fun tvPanelItemColors() =
+internal fun tvPanelItemColors() =
   ListItemDefaults.colors(
     containerColor = Color.Transparent,
     contentColor = MaterialTheme.colorScheme.onBackground,
@@ -95,7 +95,7 @@ private fun tvPanelItemColors() =
   )
 
 @Composable
-private fun TvPanelTitle(text: String) {
+internal fun TvPanelTitle(text: String) {
   Text(
     text = text,
     style =
