@@ -40,7 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.grakovne.lissen.R
 import org.grakovne.lissen.domain.CacheStatus
 import org.grakovne.lissen.domain.DetailedItem
@@ -246,7 +248,8 @@ internal fun TvItemActionsPanel(
           },
           onDrop = {
             scope.launch {
-              cachingModelView.dropCache(book.id)
+              // Runs to the end even if the panel closes meanwhile.
+              withContext(NonCancellable) { cachingModelView.dropCache(book.id) }
               onDownloadsDropped(book.id)
               onProgressChanged()
             }

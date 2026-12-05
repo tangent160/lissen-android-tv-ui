@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,7 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
 import org.grakovne.lissen.ui.adaptive.tv.sync.tvProgressSyncCoordinator
+import org.grakovne.lissen.ui.adaptive.tv.sync.tvServerMirror
 import org.grakovne.lissen.ui.extensions.withMinimumTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.ui.screens.common.RequestLocalNetworkPermission
@@ -116,9 +118,16 @@ fun TvLibraryScreen(
   val libraryGrouping by settingsViewModel.libraryGrouping.collectAsState(LibraryGrouping.NONE)
   var optionsVisible by remember { mutableStateOf(false) }
   var actionTarget by remember { mutableStateOf<TvActionTarget?>(null) }
+  var serverSyncVisible by remember { mutableStateOf(false) }
+  var serverSyncWorking by remember { mutableStateOf(false) }
+  var serverSyncFailed by remember { mutableStateOf(false) }
+  var serverSyncBlocked by remember { mutableStateOf(false) }
 
+  // While "replace with the server" runs, its panel stays and nothing else may push or open.
   fun openActions(target: TvActionTarget) {
+    if (serverSyncWorking) return
     optionsVisible = false
+    serverSyncVisible = false
     actionTarget = target
   }
 
@@ -131,9 +140,10 @@ fun TvLibraryScreen(
 
   val library = libraryViewModel.getPager(searchRequested).collectAsLazyPagingItems()
   val progressSyncCoordinator = tvProgressSyncCoordinator()
+  val serverMirror = tvServerMirror()
 
   fun refreshContent() {
-    if (refreshing) return
+    if (refreshing || serverSyncWorking) return
 
     coroutineScope.launch {
       if (libraryViewModel.hasCredentials().not()) {
@@ -280,7 +290,7 @@ fun TvLibraryScreen(
   val gridFocusRequester = remember { FocusRequester() }
 
   // A closed side panel took the focus with it: give it back to the last focused card.
-  val panelOpen = optionsVisible || actionTarget != null
+  val panelOpen = optionsVisible || actionTarget != null || serverSyncVisible
   var panelWasOpen by remember { mutableStateOf(false) }
   LaunchedEffect(panelOpen) {
     if (panelWasOpen && panelOpen.not()) runCatching { gridFocusRequester.requestFocus() }
@@ -363,10 +373,34 @@ fun TvLibraryScreen(
 
       Spacer(modifier = Modifier.width(8.dp))
 
+      // Replace with the server: pulls the server progress and bookmarks, pushes nothing.
       IconButton(
         onClick = {
-          actionTarget = null
-          optionsVisible = !optionsVisible
+          // Opens during a refresh too: the confirm then says that a refresh is running.
+          if (serverSyncWorking.not()) {
+            actionTarget = null
+            optionsVisible = false
+            serverSyncFailed = false
+            serverSyncBlocked = false
+            serverSyncVisible = !serverSyncVisible
+          }
+        },
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.SyncProblem,
+          contentDescription = stringResource(R.string.tv_server_sync_title),
+        )
+      }
+
+      Spacer(modifier = Modifier.width(8.dp))
+
+      IconButton(
+        onClick = {
+          if (serverSyncWorking.not()) {
+            actionTarget = null
+            serverSyncVisible = false
+            optionsVisible = !optionsVisible
+          }
         },
       ) {
         Icon(
@@ -527,6 +561,33 @@ fun TvLibraryScreen(
             )
           }
         }
+      }
+
+      if (serverSyncVisible) {
+        TvServerSyncPanel(
+          working = serverSyncWorking,
+          failed = serverSyncFailed,
+          // Shown only while the refresh that blocked the confirm still runs.
+          blockedByRefresh = serverSyncBlocked && refreshing,
+          onConfirm = {
+            // A running refresh pushes local progress: wait for it to end.
+            if (serverSyncWorking) return@TvServerSyncPanel
+            serverSyncBlocked = refreshing
+            if (refreshing) return@TvServerSyncPanel
+            serverSyncWorking = true
+            serverSyncFailed = false
+            coroutineScope.launch {
+              val result = serverMirror.replaceWithServer()
+              serverSyncWorking = false
+              result
+                .onSuccess {
+                  serverSyncVisible = false
+                  reloadAfterProgressChange()
+                }.onFailure { serverSyncFailed = true }
+            }
+          },
+          onCancel = { serverSyncVisible = false },
+        )
       }
 
       actionTarget?.let { target ->

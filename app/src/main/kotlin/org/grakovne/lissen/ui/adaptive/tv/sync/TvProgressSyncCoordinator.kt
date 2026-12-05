@@ -7,6 +7,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.sync.withLock
 import org.grakovne.lissen.channel.audiobookshelf.common.api.AudioBookshelfRepository
 import org.grakovne.lissen.channel.audiobookshelf.common.model.MediaProgressResponse
 import org.grakovne.lissen.content.cache.persistent.dao.CachedBookDao
@@ -36,7 +37,10 @@ class TvProgressSyncCoordinator
     private val mediaRepository: MediaRepository,
     private val synchronizationService: PlaybackSynchronizationService,
   ) {
-    suspend fun syncNewestWins(): Result<Unit> {
+    // Takes turns with "replace with the server" and the long-press progress actions.
+    suspend fun syncNewestWins(): Result<Unit> = tvProgressLock.withLock { sync() }
+
+    private suspend fun sync(): Result<Unit> {
       // Read the server state before pushing anything: a push bumps the
       // server lastUpdate and would make the local progress always win.
       val serverProgress =

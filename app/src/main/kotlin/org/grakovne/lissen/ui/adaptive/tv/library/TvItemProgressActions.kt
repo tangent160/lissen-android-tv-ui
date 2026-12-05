@@ -10,6 +10,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,6 +26,7 @@ import org.grakovne.lissen.content.cache.persistent.dao.CachedBookDao
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.playback.MediaRepository
 import org.grakovne.lissen.playback.service.PlaybackSynchronizationService
+import org.grakovne.lissen.ui.adaptive.tv.sync.tvProgressLock
 import timber.log.Timber
 import java.io.IOException
 import javax.inject.Inject
@@ -97,7 +100,7 @@ class TvItemProgressActions
       }
 
     suspend fun markFinished(itemId: String): Result<Unit> =
-      runCatching {
+      runToEnd {
         // The player would push its old position back and un-finish the book: unload it first.
         if (settleLoadedBook(itemId)) {
           withContext(Dispatchers.Main) { mediaRepository.clearPlayingBook() }
@@ -114,7 +117,7 @@ class TvItemProgressActions
       itemId: String,
       progressId: String,
     ): Result<Unit> =
-      runCatching {
+      runToEnd {
         val loaded = settleLoadedBook(itemId)
 
         send(itemId, "DELETE", "api/me/progress/$progressId").requireSuccess()
@@ -130,8 +133,15 @@ class TvItemProgressActions
       itemId: String,
       progressId: String,
     ): Result<Unit> =
-      runCatching {
+      runToEnd {
         send(itemId, "GET", "api/me/progress/$progressId/remove-from-continue-listening").requireSuccess()
+      }
+
+    // A closed panel (Back, or a closed screen) must not stop a change halfway, for example
+    // after the loaded book was paused but before the server got the change.
+    private suspend fun <T> runToEnd(block: suspend () -> T): Result<T> =
+      withContext(NonCancellable) {
+        tvProgressLock.withLock { runCatching { block() } }
       }
 
     /** Pauses the loaded book and pushes its position, so no late sync overwrites the action. */

@@ -79,7 +79,8 @@ shelf. The panel has:
 If the book is loaded in the player, mark as finished unloads it, and reset moves it to
 0:00. A removal from continue listening cannot be undone in the app; the book comes back
 when you play it again. Back goes from a sub-page to the main page, then closes the panel,
-and the focus goes back to the card.
+and the focus goes back to the card. A change that has started (a progress action or a
+download removal) still finishes after the panel closes.
 
 **Player.** The player has the cover, a transport row, and a seekable progress bar. Press
 left or right on the focused progress bar to seek. The buttons open side panels:
@@ -127,6 +128,31 @@ downloaded book resumes at the correct position, even offline afterwards. If the
 the player got newer server progress, the app seeks there. If it did not, the app pushes
 the local position to the server as before. A podcast reconciles the position of each
 episode when you open the episode.
+
+**Replace with the server.** The button with the sync-and-! icon, next to refresh, makes
+the TV match the server. It sends nothing to the server, even when the local copy is newer.
+It asks first: Cancel has the first focus, and Back cancels. After you confirm:
+
+1. A book in the player pauses, without a push.
+2. An upload that has already started (offline listening or a position save) can finish,
+   for up to 30 seconds. The server is read after it.
+3. The TV reads the server progress and bookmarks.
+4. Listening done offline that is not yet sent (the queued offline sessions) is discarded,
+   so it cannot push an old position later.
+5. The server copies replace the local ones. Local progress that the server does not have
+   is cleared. Bookmarks that are not yet on the server are deleted. A podcast keeps its
+   local progress, because the server keeps podcast progress per episode.
+6. The book in the player moves to the server position.
+
+If the server cannot be read, or an upload is still running after 30 seconds, nothing
+changes and the panel shows an error. While it runs, refresh, the options panel, and the
+long-press panel do nothing. It does not start while a refresh runs: the panel says so, and
+you confirm again when the refresh ends. It keeps running if you leave the library.
+
+**One progress change at a time.** The refresh sync, "Replace with the server", and the
+long-press progress actions (mark as finished, reset, remove from continue listening) take
+turns: one that starts while another runs waits for it. A long-press change also finishes
+when you close its panel.
 
 ## Building and installing
 

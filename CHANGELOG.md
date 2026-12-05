@@ -59,6 +59,15 @@ Based on upstream Lissen 1.13.6.
   no mini player.
 - The TV library asks for the notification permission, as the phone library does.
 - A "Nothing found" message for a TV library search with no results.
+- A "Replace with the server" button in the TV library header, next to refresh. After a
+  confirm step, it copies the server progress and bookmarks to the TV and sends nothing to
+  the server. Local progress that the server does not have is cleared, and bookmarks not
+  yet on the server are deleted. Queued offline listening sessions are discarded. An upload
+  already in flight finishes first. A book in the player pauses and moves to the server
+  position. It does not start during a refresh, and the panel says so.
+- The TV refresh sync, "Replace with the server", and the long-press progress actions take
+  turns, so two progress changes never overlap. A started change finishes even when its
+  panel closes.
 - A long press on a book card in the TV library opens a side panel for that book. It works
   in the grid, in every grouping shelf, and in the continue-listening row. The panel can:
   - Play from the start, or start from a chapter (an episode), or from a typed time
