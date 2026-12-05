@@ -59,6 +59,8 @@ Based on upstream Lissen 1.13.6.
   no mini player.
 - The TV library asks for the notification permission, as the phone library does.
 - A "Nothing found" message for a TV library search with no results.
+- "Ends at" times on the TV dim screen, bottom right: when the book and the chapter end at
+  the current playback speed, and when a running sleep timer stops playback.
 - A "Replace with the server" button in the TV library header, next to refresh. After a
   confirm step, it copies the server progress and bookmarks to the TV and sends nothing to
   the server. Local progress that the server does not have is cleared, and bookmarks not

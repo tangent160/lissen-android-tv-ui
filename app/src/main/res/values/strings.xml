@@ -318,6 +318,9 @@
     <string name="tv_settings_dim_immediately_on">On</string>
     <string name="tv_settings_dim_immediately_off">Off</string>
     <string name="tv_library_search_no_results">Nothing found</string>
+    <string name="tv_dim_book_ends_at">Book ends at %1$s</string>
+    <string name="tv_dim_chapter_ends_at">Chapter ends at %1$s</string>
+    <string name="tv_dim_sleep_at">Sleep at %1$s</string>
     <string name="tv_server_sync_title">Replace with the server</string>
     <string name="tv_server_sync_message">This TV gets the progress and the bookmarks from the server. Nothing on this TV is sent to the server. Local progress that the server does not have is cleared, bookmarks not yet on the server are deleted, and listening done offline that is not yet sent is discarded. A book in the player pauses and moves to the server position.</string>
     <string name="tv_server_sync_confirm">Replace with the server</string>

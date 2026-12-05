@@ -101,4 +101,28 @@ class TvPlayerLogicTest {
       assertTrue(bookPositionLabel(200.0, 100.0)!!.endsWith("100%"))
     }
   }
+
+  @Nested
+  inner class EndsAt {
+    @Test
+    fun `adds the remaining time at normal speed`() {
+      assertEquals(1_000L + 3_600_000L, tvEndsAt(1_000L, 3_600.0, 1f))
+    }
+
+    @Test
+    fun `a faster speed ends sooner`() {
+      assertEquals(2_400_000L, tvEndsAt(0L, 3_600.0, 1.5f))
+    }
+
+    @Test
+    fun `nothing left shows nothing`() {
+      assertNull(tvEndsAt(0L, 0.0, 1f))
+      assertNull(tvEndsAt(0L, -5.0, 1f))
+    }
+
+    @Test
+    fun `a zero speed does not divide by zero`() {
+      assertEquals(36_000_000L, tvEndsAt(0L, 3_600.0, 0f))
+    }
+  }
 }

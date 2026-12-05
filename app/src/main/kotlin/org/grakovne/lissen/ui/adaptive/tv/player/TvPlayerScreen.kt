@@ -79,6 +79,7 @@ import coil3.request.ImageRequest
 import kotlinx.coroutines.launch
 import org.grakovne.lissen.R
 import org.grakovne.lissen.domain.CacheStatus
+import org.grakovne.lissen.domain.CurrentEpisodeTimerOption
 import org.grakovne.lissen.domain.DetailedItem
 import org.grakovne.lissen.domain.DurationTimerOption
 import org.grakovne.lissen.domain.FinishedSuggestionSource
@@ -143,6 +144,7 @@ fun TvPlayerScreen(
   val currentChapterDuration by playerViewModel.currentChapterDuration.collectAsState()
   val playbackSpeed by playerViewModel.playbackSpeed.collectAsState()
   val timerOption by playerViewModel.timerOption.collectAsState()
+  val timerRemaining by playerViewModel.timerRemaining.collectAsState()
   val seekTime by playbackSettingsViewModel.seekTime.collectAsState()
 
   var panel by remember { mutableStateOf<TvPlayerPanel?>(null) }
@@ -234,6 +236,22 @@ fun TvPlayerScreen(
     overlaySubtitle =
       "${currentChapterPosition.toInt().formatTime()} / " +
         currentChapterDuration.toInt().formatTime(),
+    overlayRemaining =
+      playingBook?.let {
+        val chapterLeft = (currentChapterDuration - currentChapterPosition).coerceAtLeast(0.0)
+        TvRemaining(
+          bookSeconds = (chapters.sumOf { chapter -> chapter.duration } - totalPosition).coerceAtLeast(0.0),
+          chapterSeconds = chapterLeft,
+          speed = playbackSpeed,
+          // An end-of-chapter timer stops with the chapter; a duration timer counts real time.
+          sleepSeconds =
+            when (timerOption) {
+              null -> null
+              is CurrentEpisodeTimerOption -> chapterLeft / playbackSpeed.coerceAtLeast(0.1f)
+              else -> timerRemaining?.toDouble()
+            },
+        )
+      },
   ) {
     Row(
       modifier =

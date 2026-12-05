@@ -111,10 +111,17 @@ Logout needs a second, explicit step. The deeper settings screens are the phone 
 **Screen dimming.** The player has an optional screensaver for inactivity. After a
 timeout of playback with no remote input, the screen fades to a scrim. The scrim shows the
 book title, the current chapter, the position in the book with a percentage, the progress
-of the chapter, and the current time in the top-right corner. A key press wakes the
-screen. The same key press also acts on the app, as if the scrim were not there. A second
-setting dims the screen immediately when playback starts, together with the normal timer.
-You configure both settings on the TV settings screen.
+of the chapter, and the current time in the top-right corner. The bottom-right corner
+shows when the book and the chapter end, at the current playback speed, in the system
+12/24-hour format ("Book ends at", "Chapter ends at"). While a sleep timer runs, a third
+line ("Sleep at") shows when it stops playback: a timer for a length of time counts real
+time, and an end-of-chapter timer stops with the chapter. A finished book or chapter shows
+no line. The left-hand lines keep to 65% of the width, so a long title ends in "…" instead
+of running under them.
+
+A key press wakes the screen. The same key press also acts on the app, as if the scrim were
+not there. A second setting dims the screen immediately when playback starts, together with
+the normal timer. You configure both settings on the TV settings screen.
 
 **Progress push on pause.** When you press pause, the app pushes the current position to
 the server at once, without a message. This applies to the on-screen buttons, the remote media keys, and the

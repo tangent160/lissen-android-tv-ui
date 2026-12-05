@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -24,9 +25,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
+import org.grakovne.lissen.R
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.settings.TvPreferences
@@ -52,6 +55,7 @@ fun TvDimContainer(
   overlayChapter: String? = null,
   overlayBookPosition: String? = null,
   overlaySubtitle: String?,
+  overlayRemaining: TvRemaining? = null,
   content: @Composable () -> Unit,
 ) {
   val tvPreferences = rememberTvPreferences()
@@ -127,10 +131,25 @@ fun TvDimContainer(
               ),
         )
 
+        overlayRemaining?.let {
+          TvDimEndsAt(
+            remaining = it,
+            modifier =
+              Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                  horizontal = TV_OVERSCAN_HORIZONTAL,
+                  vertical = TV_OVERSCAN_VERTICAL,
+                ),
+          )
+        }
+
         Column(
           modifier =
             Modifier
               .align(Alignment.BottomStart)
+              // Leaves room for the "ends at" lines on the right: long titles end in "…".
+              .fillMaxWidth(DIM_LEFT_COLUMN_FRACTION)
               .padding(
                 horizontal = TV_OVERSCAN_HORIZONTAL,
                 vertical = TV_OVERSCAN_VERTICAL,
@@ -190,6 +209,7 @@ fun TvDimContainer(
 }
 
 private const val DIM_TEXT_ALPHA = 0.4f
+private const val DIM_LEFT_COLUMN_FRACTION = 0.65f
 private const val DIM_FADE_IN_MS = 1_500
 private const val DIM_FADE_OUT_MS = 200
 
@@ -219,3 +239,63 @@ private fun TvDimClock(modifier: Modifier = Modifier) {
 }
 
 private const val MILLIS_PER_MINUTE = 60_000L
+
+/**
+ * What is left to play, for the "ends at" lines of the scrim: book and chapter time in
+ * playback seconds, the speed, and the sleep timer in real seconds (null without a timer).
+ */
+data class TvRemaining(
+  val bookSeconds: Double,
+  val chapterSeconds: Double,
+  val speed: Float,
+  val sleepSeconds: Double?,
+)
+
+/** The wall-clock time a stretch of [playbackSeconds] ends at [speed], or null when none is left. */
+internal fun tvEndsAt(
+  nowMillis: Long,
+  playbackSeconds: Double,
+  speed: Float,
+): Long? =
+  when {
+    playbackSeconds <= 0.0 -> null
+    else -> nowMillis + (playbackSeconds / speed.coerceAtLeast(MIN_SPEED) * 1_000).toLong()
+  }
+
+private const val MIN_SPEED = 0.1f
+
+/** Bottom right of the scrim: when the book and the chapter end, and when the sleep timer stops. */
+@Composable
+private fun TvDimEndsAt(
+  remaining: TvRemaining,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val timeFormat = remember { DateFormat.getTimeFormat(context) }
+  val now = System.currentTimeMillis()
+
+  val lines =
+    listOfNotNull(
+      tvEndsAt(now, remaining.bookSeconds, remaining.speed)
+        ?.let { stringResource(R.string.tv_dim_book_ends_at, timeFormat.format(Date(it))) },
+      tvEndsAt(now, remaining.chapterSeconds, remaining.speed)
+        ?.let { stringResource(R.string.tv_dim_chapter_ends_at, timeFormat.format(Date(it))) },
+      // The sleep timer counts real time, so the speed does not apply.
+      remaining.sleepSeconds
+        ?.let { tvEndsAt(now, it, 1f) }
+        ?.let { stringResource(R.string.tv_dim_sleep_at, timeFormat.format(Date(it))) },
+    )
+
+  Column(modifier = modifier, horizontalAlignment = Alignment.End) {
+    lines.forEach {
+      Text(
+        text = it,
+        style =
+          MaterialTheme.typography.bodyMedium.copy(
+            color = Color.White.copy(alpha = DIM_TEXT_ALPHA),
+          ),
+        maxLines = 1,
+      )
+    }
+  }
+}
