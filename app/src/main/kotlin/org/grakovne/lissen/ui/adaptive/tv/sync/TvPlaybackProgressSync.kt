@@ -1,7 +1,5 @@
 package org.grakovne.lissen.ui.adaptive.tv.sync
 
-import android.content.Context
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalContext
@@ -10,18 +8,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
-import org.grakovne.lissen.R
 import org.grakovne.lissen.playback.service.PlaybackSynchronizationService
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * TV-only progress push on every user pause: UI button, media key, notification.
+ * TV-only, silent progress push on every user pause: UI button, media key, notification.
  *
  * It listens on the shared [ExoPlayer], so the upstream session wiring stays unchanged.
  * Play is not intercepted; pulling newer server progress happens on the library refresh
@@ -33,7 +29,6 @@ import javax.inject.Singleton
 class TvPlaybackProgressSync
   @Inject
   constructor(
-    @param:ApplicationContext private val context: Context,
     private val exoPlayer: ExoPlayer,
     private val synchronizationService: PlaybackSynchronizationService,
   ) : Player.Listener {
@@ -53,20 +48,9 @@ class TvPlaybackProgressSync
       if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) return
 
       scope.launch {
-        val result = runCatching { synchronizationService.forceSync() }
-        result.onFailure { Timber.e(it, "Unable to push the local progress on pause") }
-        showSyncToast(result.isSuccess)
+        runCatching { synchronizationService.forceSync() }
+          .onFailure { Timber.e(it, "Unable to push the local progress on pause") }
       }
-    }
-
-    private fun showSyncToast(success: Boolean) {
-      val message =
-        when (success) {
-          true -> R.string.tv_sync_success
-          false -> R.string.tv_sync_failed
-        }
-
-      Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
     }
   }
 

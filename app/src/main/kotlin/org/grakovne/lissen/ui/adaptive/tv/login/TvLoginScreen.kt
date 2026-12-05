@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -174,7 +176,10 @@ fun TvLoginScreen(
     contentAlignment = Alignment.Center,
   ) {
     Column(
-      modifier = Modifier.width(tvContentWidth(520.dp)),
+      modifier =
+        Modifier
+          .width(tvContentWidth(520.dp))
+          .verticalScroll(rememberScrollState()),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -274,6 +279,30 @@ fun TvLoginScreen(
             color = MaterialTheme.colorScheme.primary,
           )
         }
+      }
+
+      var settingsFocused by remember { mutableStateOf(false) }
+
+      TextButton(
+        onClick = { navController.showSettings() },
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .onFocusChanged { settingsFocused = it.isFocused }
+            .border(
+              width = 2.dp,
+              color =
+                when (settingsFocused) {
+                  true -> MaterialTheme.colorScheme.primary
+                  false -> Color.Transparent
+                },
+              shape = ButtonDefaults.textShape,
+            ),
+      ) {
+        Text(
+          text = stringResource(R.string.a11y_settings),
+          color = MaterialTheme.colorScheme.primary,
+        )
       }
 
       CircularProgressIndicator(

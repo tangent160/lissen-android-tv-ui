@@ -126,6 +126,7 @@ fun TvAppNavHost(
       TvLibraryScreen(
         navController = navigationService,
         imageLoader = imageLoader,
+        networkService = networkService,
         linkedSearchToken = linkedSearchToken,
       )
     }

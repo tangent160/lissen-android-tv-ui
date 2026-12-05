@@ -63,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -98,6 +99,7 @@ import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.ui.screens.player.composable.primaryAuthorName
 import org.grakovne.lissen.ui.screens.player.composable.seriesName
 import org.grakovne.lissen.ui.screens.player.isSortable
+import org.grakovne.lissen.ui.screens.player.resolvePlayerContent
 import org.grakovne.lissen.viewmodel.CachingModelView
 import org.grakovne.lissen.viewmodel.FinishedSuggestionViewModel
 import org.grakovne.lissen.viewmodel.PlaybackSettingsViewModel
@@ -126,9 +128,16 @@ fun TvPlayerScreen(
   val cachingModelView: CachingModelView = hiltViewModel()
   val finishedSuggestionViewModel: FinishedSuggestionViewModel = hiltViewModel()
 
-  val playingBook by playerViewModel.book.collectAsState()
+  val loadedBook by playerViewModel.book.collectAsState()
   val isPlaying by playerViewModel.isPlaying.collectAsState()
-  val isPlaybackReady by playerViewModel.isPlaybackReady.collectAsState()
+  val playbackReady by playerViewModel.isPlaybackReady.collectAsState()
+  val preparingError by playerViewModel.preparingError.collectAsState()
+
+  // Like the phone: show and act on the requested item only, never the previous one that is
+  // still loaded while the new one prepares.
+  val playerContent = resolvePlayerContent(bookId, loadedBook, playbackReady)
+  val playingBook = playerContent.book
+  val isPlaybackReady = playerContent.ready
   val currentChapterIndex by playerViewModel.currentChapterIndex.collectAsState()
   val currentChapterPosition by playerViewModel.currentChapterPosition.collectAsState()
   val currentChapterDuration by playerViewModel.currentChapterDuration.collectAsState()
@@ -229,9 +238,7 @@ fun TvPlayerScreen(
       val safeWidth = tvWindowWidth - TV_OVERSCAN_HORIZONTAL * 2
       val coverSize = min(tvWindowHeight - TV_OVERSCAN_VERTICAL * 2, safeWidth * COVER_MAX_WIDTH_FRACTION)
       val panelOpen = panel != null || activeSuggestion != null
-      val coverVisible =
-        panelOpen.not() ||
-          coverSize + TV_PANEL_WIDTH + MIN_CONTROLS_WIDTH + TV_SECTION_SPACING * 2 <= safeWidth
+      val coverVisible = tvCoverVisible(panelOpen, coverSize, TV_PANEL_WIDTH, TV_SECTION_SPACING, safeWidth)
 
       val imageRequest =
         remember(bookId) {
@@ -273,6 +280,15 @@ fun TvPlayerScreen(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
+
+        if (preparingError) {
+          Spacer(modifier = Modifier.height(8.dp))
+
+          Text(
+            text = stringResource(R.string.a11y_playback_error),
+            style = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.error),
+          )
+        }
 
         (chapterTitle ?: bookSubtitle)
           ?.takeIf { it.isNotBlank() }
@@ -562,7 +578,7 @@ fun TvPlayerScreen(
   }
 }
 
-private fun TvPlayerPanel?.toggle(target: TvPlayerPanel): TvPlayerPanel? =
+internal fun TvPlayerPanel?.toggle(target: TvPlayerPanel): TvPlayerPanel? =
   when (this) {
     target -> null
     else -> target
@@ -688,7 +704,7 @@ private fun TvChapterList(
   }
 }
 
-private fun nextSpeed(current: Float): Float {
+internal fun nextSpeed(current: Float): Float {
   val presets = listOf(1f, 1.2f, 1.5f, 2f, 3f)
   val index = presets.indexOfFirst { it >= current }
 
@@ -699,7 +715,7 @@ private fun nextSpeed(current: Float): Float {
   }
 }
 
-private fun nextTimerOption(current: TimerOption?): TimerOption? =
+internal fun nextTimerOption(current: TimerOption?): TimerOption? =
   when (current) {
     null -> {
       DurationTimerOption(TIMER_STEP_MINUTES)
@@ -721,7 +737,7 @@ private const val TIMER_STEP_MINUTES = 15
 private const val TIMER_MAX_MINUTES = 60
 
 // "3:12:05 / 10:41:00 · 30%": the position in the whole book, for the dim overlay.
-private fun bookPositionLabel(
+internal fun bookPositionLabel(
   position: Double,
   duration: Double,
 ): String? {
@@ -735,3 +751,12 @@ private const val COVER_MAX_WIDTH_FRACTION = 0.6f
 
 // The narrowest the title, seek bar and buttons may get before the cover is hidden.
 private val MIN_CONTROLS_WIDTH = 360.dp
+
+/** The cover stays unless a panel is open and cover, controls and panel do not fit side by side. */
+internal fun tvCoverVisible(
+  panelOpen: Boolean,
+  coverSize: Dp,
+  panelWidth: Dp,
+  spacing: Dp,
+  safeWidth: Dp,
+): Boolean = panelOpen.not() || coverSize + panelWidth + MIN_CONTROLS_WIDTH + spacing * 2 <= safeWidth

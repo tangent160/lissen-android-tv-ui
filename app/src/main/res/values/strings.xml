@@ -8,8 +8,6 @@
     <string name="a11y_add">Add</string>
     <string name="a11y_settings">Settings</string>
     <string name="a11y_refresh">Refresh</string>
-    <string name="tv_sync_success">Sync successful</string>
-    <string name="tv_sync_failed">Sync failed</string>
     <string name="a11y_delete_from_cache">Delete from cache</string>
     <string name="a11y_available_offline">Available offline</string>
     <string name="a11y_collapse_queue">Collapse queue</string>
@@ -319,4 +317,5 @@
     <string name="tv_settings_dim_immediately_title">Dim immediately on play</string>
     <string name="tv_settings_dim_immediately_on">On</string>
     <string name="tv_settings_dim_immediately_off">Off</string>
+    <string name="tv_library_search_no_results">Nothing found</string>
 </resources>

@@ -1,7 +1,7 @@
 package org.grakovne.lissen.ui.adaptive.tv.library
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -50,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.tv.material3.Icon
 import androidx.tv.material3.IconButton
@@ -60,7 +62,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import org.grakovne.lissen.R
+import org.grakovne.lissen.common.LibraryGrouping
 import org.grakovne.lissen.common.LibraryOrderingConfiguration
+import org.grakovne.lissen.common.NetworkService
 import org.grakovne.lissen.domain.LibraryEntry
 import org.grakovne.lissen.domain.LibraryType
 import org.grakovne.lissen.domain.RecentBook
@@ -72,6 +76,8 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
 import org.grakovne.lissen.ui.adaptive.tv.sync.tvProgressSyncCoordinator
 import org.grakovne.lissen.ui.extensions.withMinimumTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
+import org.grakovne.lissen.ui.screens.common.RequestLocalNetworkPermission
+import org.grakovne.lissen.ui.screens.common.RequestNotificationPermissions
 import org.grakovne.lissen.ui.screens.library.refreshLibraryContent
 import org.grakovne.lissen.viewmodel.CachingModelView
 import org.grakovne.lissen.viewmodel.LibrarySettingsViewModel
@@ -92,6 +98,7 @@ fun TvLibraryScreen(
   settingsViewModel: LibrarySettingsViewModel = hiltViewModel(),
   cachingModelView: CachingModelView = hiltViewModel(),
   imageLoader: ImageLoader,
+  networkService: NetworkService,
   linkedSearchToken: String? = null,
 ) {
   val context = LocalContext.current
@@ -104,6 +111,8 @@ fun TvLibraryScreen(
   val preparingError by playerViewModel.preparingError.collectAsState()
   val groups by libraryViewModel.groups.collectAsState()
   val forceCache by cachingModelView.forceCache.collectAsState(false)
+  val loadedBook by playerViewModel.book.collectAsState()
+  val libraryGrouping by settingsViewModel.libraryGrouping.collectAsState(LibraryGrouping.NONE)
   var optionsVisible by remember { mutableStateOf(false) }
 
   var refreshing by remember { mutableStateOf(false) }
@@ -144,13 +153,7 @@ fun TvLibraryScreen(
             }
           }
 
-        val message =
-          when (syncResult.isSuccess && refreshResult.isSuccess) {
-            true -> R.string.tv_sync_success
-            false -> R.string.tv_sync_failed
-          }
-
-        Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
+        refreshResult.onFailure { Timber.e(it, "TV refresh: reload failed") }
         Timber.d("TV refresh: finished, sync=${syncResult.isSuccess} refresh=${refreshResult.isSuccess}")
       } finally {
         refreshing = false
@@ -170,7 +173,25 @@ fun TvLibraryScreen(
     }
   }
 
-  BackHandler(enabled = optionsVisible) { optionsVisible = false }
+  val activity = LocalActivity.current
+
+  // Mirrors the phone: Back closes the panel, then the search, and on the root screen moves
+  // the app to the background instead of finishing the activity.
+  BackHandler {
+    when (tvLibraryBackAction(optionsVisible, searchRequested, linkedSearchToken != null)) {
+      TvLibraryBackAction.CLOSE_OPTIONS -> optionsVisible = false
+      TvLibraryBackAction.GO_BACK -> navController.goBack()
+      TvLibraryBackAction.DISMISS_SEARCH -> libraryViewModel.dismissSearch()
+      TvLibraryBackAction.MOVE_TO_BACKGROUND -> activity?.moveTaskToBack(true)
+    }
+  }
+
+  // Same requests as the phone library: notifications (download progress) and, on Android 17+,
+  // local network access, without which a LAN server is unreachable.
+  RequestNotificationPermissions()
+
+  // Android 17+ asks for local network access; without it a LAN server is unreachable.
+  RequestLocalNetworkPermission(onGranted = { reloadLibrary() })
 
   LaunchedEffect(preparingError) {
     if (preparingError && cachingModelView.localCacheUsing().not()) {
@@ -263,6 +284,18 @@ fun TvLibraryScreen(
         modifier = Modifier.weight(1f),
       )
 
+      // TV has no mini player: this is the way back to the loaded item.
+      loadedBook?.let { book ->
+        IconButton(onClick = { navController.showPlayer(book.id, book.title, book.subtitle) }) {
+          Icon(
+            imageVector = Icons.Outlined.PlayCircle,
+            contentDescription = stringResource(R.string.player_screen_title),
+          )
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+      }
+
       IconButton(
         onClick = {
           when (searchRequested) {
@@ -339,6 +372,10 @@ fun TvLibraryScreen(
                   focusManager.moveFocus(FocusDirection.Down)
                 }
 
+                event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp -> {
+                  focusManager.moveFocus(FocusDirection.Up)
+                }
+
                 else -> {
                   false
                 }
@@ -386,6 +423,36 @@ fun TvLibraryScreen(
             Column {
               Spacer(modifier = Modifier.height(TV_CARD_SPACING))
               TvSectionTitle(libraryTitle)
+            }
+          }
+        }
+
+        val emptyMessage =
+          tvLibraryEmptyMessage(
+            searchRequested = searchRequested,
+            searchBlank = searchToken.isBlank(),
+            forceCache = forceCache,
+            podcast = libraryViewModel.fetchPreferredLibraryType() == LibraryType.PODCAST,
+            playlists = libraryGrouping == LibraryGrouping.PLAYLIST,
+            hasNetwork = networkService.isNetworkAvailable(),
+          )
+
+        if (library.itemCount == 0 && (library.loadState.refresh is LoadState.Loading || emptyMessage != null)) {
+          item(key = "library_state", span = { GridItemSpan(maxLineSpan) }) {
+            when (library.loadState.refresh is LoadState.Loading) {
+              true -> {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+              }
+
+              false -> {
+                Text(
+                  text = emptyMessage?.let { stringResource(it) }.orEmpty(),
+                  style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                      color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                    ),
+                )
+              }
             }
           }
         }
@@ -455,3 +522,45 @@ private fun TvSectionTitle(text: String) {
     maxLines = 1,
   )
 }
+
+internal enum class TvLibraryBackAction {
+  CLOSE_OPTIONS,
+  GO_BACK,
+  DISMISS_SEARCH,
+  MOVE_TO_BACKGROUND,
+}
+
+/** Back on the TV library: the options panel first, then the search, then the background. */
+internal fun tvLibraryBackAction(
+  optionsVisible: Boolean,
+  searchRequested: Boolean,
+  linkedSearch: Boolean,
+): TvLibraryBackAction =
+  when {
+    optionsVisible -> TvLibraryBackAction.CLOSE_OPTIONS
+    searchRequested && linkedSearch -> TvLibraryBackAction.GO_BACK
+    searchRequested -> TvLibraryBackAction.DISMISS_SEARCH
+    else -> TvLibraryBackAction.MOVE_TO_BACKGROUND
+  }
+
+/**
+ * The message for an empty grid, in the phone's order, or null when none is shown (a search
+ * with no text yet).
+ */
+internal fun tvLibraryEmptyMessage(
+  searchRequested: Boolean,
+  searchBlank: Boolean,
+  forceCache: Boolean,
+  podcast: Boolean,
+  playlists: Boolean,
+  hasNetwork: Boolean,
+): Int? =
+  when {
+    searchRequested && searchBlank -> null
+    searchRequested -> R.string.tv_library_search_no_results
+    playlists && (forceCache || hasNetwork) -> R.string.no_playlists_yet
+    forceCache && podcast -> R.string.the_offline_podcasts_is_empty
+    forceCache -> R.string.the_offline_library_is_empty
+    hasNetwork.not() -> R.string.no_internet_connection
+    else -> R.string.the_library_is_empty
+  }

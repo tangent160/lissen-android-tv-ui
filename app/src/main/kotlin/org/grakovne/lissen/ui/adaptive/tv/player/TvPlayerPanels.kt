@@ -691,7 +691,7 @@ private data class TvInfoRow(
 )
 
 // Cycles 1, 2, 3, 5, 10, 20, 50, then the maximum, then back to 1.
-private fun nextDownloadCount(
+internal fun nextDownloadCount(
   current: Int,
   max: Int,
 ): Int {
@@ -708,7 +708,7 @@ private fun skipLabel(seconds: Int): String =
     else -> seconds.formatTime()
   }
 
-private fun nextSkip(current: Int): Int {
+internal fun nextSkip(current: Int): Int {
   val index = SKIP_PRESETS_SECONDS.indexOfFirst { it > current }
   return if (index == -1) 0 else SKIP_PRESETS_SECONDS[index]
 }

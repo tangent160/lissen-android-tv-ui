@@ -56,9 +56,12 @@ standard 960×540dp TV canvas, the sizes are the original ones. Text sizes do no
 
 **Library.** The library has a continue-listening row and a cover grid. A series, author,
 genre, narrator, or playlist card opens a row of its items below the card. A playlist
-episode opens the player at that episode. The options button opens a side panel with
+episode opens the player at that episode. When an item is loaded, the "Now playing" button in
+the header opens it, because TV has no mini player. The options button opens a side panel with
 downloaded-only mode, hide finished items, grouping, and sort order. The refresh button
-does the newest-wins sync (see below).
+does the newest-wins sync (see below). Back closes the options panel, then the search, and
+then moves the app to the background. An empty library shows the same message as the
+phone. A search with no match shows "Nothing found".
 
 **Player.** The player has the cover, a transport row, and a seekable progress bar. Press
 left or right on the focused progress bar to seek. The buttons open side panels:
@@ -77,9 +80,14 @@ When a book ends, a panel suggests what to listen to next, from the same series,
 author, or the library. If the window is too narrow, the cover hides while a panel is
 open, and the buttons wrap onto a second line. Back closes the open panel.
 
+**Login.** The server, username, and password fields move with the d-pad. The OAuth
+button shows only when the TV has a browser. The Settings button opens the settings, so
+you can set the connection options before you log in. The form scrolls in a small window.
+
 **Settings.** The TV settings screen has the library choice, connection, playback, seek
 time, sleep timer, appearance, download settings, downloaded items, advanced settings,
-screen dimming, and logout. The deeper settings screens are the phone screens.
+screen dimming, and logout. The library choice and logout show only after you log in.
+Logout needs a second, explicit step. The deeper settings screens are the phone screens.
 
 **Screen dimming.** The player has an optional screensaver for inactivity. After a
 timeout of playback with no remote input, the screen fades to a scrim. The scrim shows the
@@ -90,7 +98,7 @@ setting dims the screen immediately when playback starts, together with the norm
 You configure both settings on the TV settings screen.
 
 **Progress push on pause.** When you press pause, the app pushes the current position to
-the server at once. This applies to the on-screen buttons, the remote media keys, and the
+the server at once, without a message. This applies to the on-screen buttons, the remote media keys, and the
 notification. Play does not sync. To get the newest position from another device, use the
 library refresh.
 

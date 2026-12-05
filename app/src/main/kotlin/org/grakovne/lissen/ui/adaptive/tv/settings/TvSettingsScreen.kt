@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +51,8 @@ fun TvSettingsScreen(
     .collectAsState(initial = tvPreferences.getDimOpacity())
   val dimImmediately by tvPreferences.dimImmediatelyFlow
     .collectAsState(initial = tvPreferences.getDimImmediately())
+
+  var confirmLogout by remember { mutableStateOf(false) }
 
   val host by viewModel.host.collectAsState()
   val username by viewModel.username.collectAsState()
@@ -92,18 +97,21 @@ fun TvSettingsScreen(
     Spacer(modifier = Modifier.height(TV_SECTION_SPACING))
 
     LazyColumn(modifier = Modifier.width(tvContentWidth(560.dp))) {
-      item(key = "library") {
-        TvSettingsItem(
-          title = stringResource(R.string.library_screen_library_title),
-          value = preferredLibrary?.title,
-          onClick = {
-            if (libraries.isNotEmpty()) {
-              val currentIndex = libraries.indexOfFirst { it.id == preferredLibrary?.id }
-              val next = libraries[(currentIndex + 1) % libraries.size]
-              librarySettingsViewModel.preferLibrary(next)
-            }
-          },
-        )
+      // Account rows need a session; Settings is also reachable from the login screen.
+      if (username != null) {
+        item(key = "library") {
+          TvSettingsItem(
+            title = stringResource(R.string.library_screen_library_title),
+            value = preferredLibrary?.title,
+            onClick = {
+              if (libraries.isNotEmpty()) {
+                val currentIndex = libraries.indexOfFirst { it.id == preferredLibrary?.id }
+                val next = libraries[(currentIndex + 1) % libraries.size]
+                librarySettingsViewModel.preferLibrary(next)
+              }
+            },
+          )
+        }
       }
 
       item(key = "connection") {
@@ -216,14 +224,35 @@ fun TvSettingsScreen(
         )
       }
 
-      item(key = "logout") {
-        TvSettingsItem(
-          title = stringResource(R.string.disconnect_from_server_confirm),
-          onClick = {
-            viewModel.logout()
-            navController.showLogin()
-          },
-        )
+      if (username != null) {
+        item(key = "logout") {
+          TvSettingsItem(
+            title = stringResource(R.string.disconnect_from_server_title),
+            value = stringResource(R.string.disconnect_from_server_confirmation_message).takeIf { confirmLogout },
+            onClick = { confirmLogout = !confirmLogout },
+          )
+        }
+
+        // A second, explicit step, like the phone's confirmation sheet.
+        if (confirmLogout) {
+          item(key = "logout_confirm") {
+            TvSettingsItem(
+              title = stringResource(R.string.disconnect_from_server_confirm),
+              onClick = {
+                confirmLogout = false
+                navController.showLogin()
+                viewModel.logout()
+              },
+            )
+          }
+
+          item(key = "logout_cancel") {
+            TvSettingsItem(
+              title = stringResource(R.string.mini_player_action_close),
+              onClick = { confirmLogout = false },
+            )
+          }
+        }
       }
     }
   }
@@ -247,12 +276,12 @@ private fun dimTimeoutLabel(seconds: Int): String =
 
 private val DIM_TIMEOUT_PRESETS = listOf(0, 30, 60, 120, 300, 600, 900, 1800)
 
-private fun nextDimTimeout(current: Int): Int {
+internal fun nextDimTimeout(current: Int): Int {
   val index = DIM_TIMEOUT_PRESETS.indexOf(current)
   return DIM_TIMEOUT_PRESETS[(index + 1) % DIM_TIMEOUT_PRESETS.size]
 }
 
-private fun nextDimOpacity(current: Float): Float {
+internal fun nextDimOpacity(current: Float): Float {
   val percent = (current * 100).roundToInt()
 
   val next =

@@ -46,7 +46,7 @@ Based on upstream Lissen 1.13.6.
   server progress first. Then it writes the newer server entries into the local cache.
   Then it seeks the loaded book if the server progress is newer. Then it pushes the local
   position to the server.
-- Refresh feedback and sync-result toasts in the TV UI.
+- A spinner on the TV library refresh button while the refresh runs.
 - `README-TV.md`, which documents the fork.
 - TV library groups: series, author, genre, narrator, and playlist cards open a row of
   their items below the card.
@@ -55,6 +55,10 @@ Based on upstream Lissen 1.13.6.
   and auto-skip of the intro and outro and the podcast episode order.
 - A bookmark title on TV that starts as the default title. Accept it or replace it.
 - A "finished listening" suggestion panel in the TV player.
+- A "Now playing" button in the TV library header, which opens the loaded item. TV has
+  no mini player.
+- The TV library asks for the notification permission, as the phone library does.
+- A "Nothing found" message for a TV library search with no results.
 - TV settings entries for connection, sleep timer, appearance, and download settings.
 - Responsive TV layouts. Padding, cards, side panels, and form widths follow the window
   size, so the TV UI fits other densities, split screen, and picture-in-picture. Text
@@ -75,6 +79,21 @@ Based on upstream Lissen 1.13.6.
 
 - The refresh spinner of the TV library was invisible. The spinner now inherits the
   content color of the button.
+- Back on the TV library closed the app. Back now closes the options panel, then the
+  search, and then moves the app to the background, as on the phone.
+- The search field of the TV library trapped the d-pad Up key.
+- The TV library did not ask for local network access on Android 17 and later, so a
+  server on the local network was unreachable there.
+- The TV library showed nothing when it was empty or loading. It now shows a spinner or
+  the phone's message: no playlists, no saved items, no internet connection, or an empty
+  library.
+- The TV player could show the previous book while the new one prepared. It also showed
+  nothing when the item failed to load. It now shows a playback error.
+- Logout in the TV settings had no confirmation. It now needs a second, explicit step.
+- The TV login had no way to open the settings before login, so the connection settings
+  (for example, custom headers or certificates) were not available. The login now has a
+  Settings button. The library and logout rows of the TV settings show only after login.
+- The TV login fields could go off the screen in a small window. The login now scrolls.
 
 ### Notes
 

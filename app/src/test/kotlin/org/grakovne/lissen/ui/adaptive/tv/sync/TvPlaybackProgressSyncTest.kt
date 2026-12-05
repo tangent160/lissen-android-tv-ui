@@ -1,7 +1,5 @@
 package org.grakovne.lissen.ui.adaptive.tv.sync
 
-import android.content.Context
-import android.widget.Toast
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import io.mockk.Runs
@@ -9,9 +7,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkStatic
 import io.mockk.slot
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,7 +21,6 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TvPlaybackProgressSyncTest {
-  private val context = mockk<Context>(relaxed = true)
   private val player = mockk<ExoPlayer>(relaxed = true)
   private val synchronization = mockk<PlaybackSynchronizationService>(relaxed = true)
 
@@ -36,17 +31,14 @@ class TvPlaybackProgressSyncTest {
   @BeforeEach
   fun setUp() {
     Dispatchers.setMain(UnconfinedTestDispatcher())
-    mockkStatic(Toast::class)
-    every { Toast.makeText(any(), any<CharSequence>(), any()) } returns mockk(relaxed = true)
     every { player.addListener(capture(listener)) } just Runs
 
-    sync = TvPlaybackProgressSync(context, player, synchronization)
+    sync = TvPlaybackProgressSync(player, synchronization)
     sync.install()
   }
 
   @AfterEach
   fun tearDown() {
-    unmockkStatic(Toast::class)
     Dispatchers.resetMain()
   }
 
