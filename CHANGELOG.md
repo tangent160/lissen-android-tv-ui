@@ -108,6 +108,10 @@ Based on upstream Lissen 1.13.6.
   library.
 - The TV player could show the previous book while the new one prepared. It also showed
   nothing when the item failed to load. It now shows a playback error.
+- The TV side panels had no background and touched the content next to them. They now
+  have a rounded surface, a gap from the content, and text in line with their rows.
+- The long-press panel clicked its first row while OK was still held from the long press.
+  It now ignores OK until the button is released.
 - Closing a TV library side panel lost the d-pad focus. The focus now goes back to the
   last focused card.
 - Logout in the TV settings had no confirmation. It now needs a second, explicit step.

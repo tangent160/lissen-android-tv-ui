@@ -47,7 +47,8 @@ data layer as the phone UI. Playback, offline downloads, and server sync do not 
 **D-pad-first screens.** The library, the player, the login, and the settings each have a
 10-foot layout with overscan-safe padding. Each control is focusable and shows a visible
 focus state. There are no touch-only gestures and no bottom sheets: the TV screens use
-side panels instead. The Media3 session handles the media keys for play, pause, fast
+side panels instead. Every side panel has the same look: a rounded surface on the right,
+with a gap from the content. The Media3 session handles the media keys for play, pause, fast
 forward, and rewind.
 
 **Responsive layouts.** Padding, cards, side panels, and form widths follow the window
@@ -66,7 +67,8 @@ phone. A search with no match shows "Nothing found".
 **Long-press actions.** A long press on a book card opens a side panel for that book. This
 works in the grid, in every grouping shelf, and in the continue-listening row. A long press
 on a group card (series, author, genre, narrator, playlist) does nothing; a click opens its
-shelf. The panel has:
+shelf. The panel ignores the OK button until you release it after the long press, so
+the press does not also click a row. The panel has:
 
 - Play from the start.
 - Start from a chapter (an episode for a podcast).

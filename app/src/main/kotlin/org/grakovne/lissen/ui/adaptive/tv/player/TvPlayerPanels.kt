@@ -2,10 +2,8 @@ package org.grakovne.lissen.ui.adaptive.tv.player
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -66,8 +64,9 @@ import org.grakovne.lissen.domain.NumberItemDownloadOption
 import org.grakovne.lissen.domain.RemainingItemsDownloadOption
 import org.grakovne.lissen.playback.autoskip.AutoSkipConfiguration
 import org.grakovne.lissen.ui.adaptive.tv.TV_CARD_SPACING
-import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_WIDTH
+import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_TEXT_INSET
 import org.grakovne.lissen.ui.adaptive.tv.library.TvBookCard
+import org.grakovne.lissen.ui.adaptive.tv.tvSidePanel
 import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.screens.common.makeText
 import org.grakovne.lissen.ui.screens.player.composable.primaryAuthorName
@@ -103,7 +102,7 @@ internal fun TvPanelTitle(text: String) {
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onBackground,
       ),
-    modifier = Modifier.padding(vertical = 8.dp),
+    modifier = Modifier.padding(horizontal = TV_PANEL_TEXT_INSET, vertical = 8.dp),
   )
 }
 
@@ -156,8 +155,7 @@ internal fun TvBookmarksPanel(playerViewModel: PlayerViewModel) {
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "title") { TvPanelTitle(stringResource(R.string.bookmarks_title)) }
@@ -276,8 +274,7 @@ internal fun TvPlayerOptionsPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "skip_title") { TvPanelTitle(stringResource(R.string.player_settings_auto_skip)) }
@@ -378,8 +375,7 @@ internal fun TvFinishedSuggestionPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "title") { TvPanelTitle(stringResource(R.string.playing_finished_title)) }
@@ -402,7 +398,7 @@ internal fun TvFinishedSuggestionPanel(
     item(key = "candidates") {
       LazyRow(
         horizontalArrangement = Arrangement.spacedBy(TV_CARD_SPACING),
-        modifier = Modifier.padding(vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = TV_PANEL_TEXT_INSET, vertical = 8.dp),
       ) {
         items(suggestion.candidates, key = { it.id }) { candidate ->
           TvBookCard(
@@ -479,8 +475,7 @@ internal fun TvDownloadsPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "title") {
@@ -642,8 +637,7 @@ internal fun TvItemInfoPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "title") { TvPanelTitle(book?.title.orEmpty()) }

@@ -91,6 +91,7 @@ import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_HORIZONTAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_OVERSCAN_VERTICAL
 import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_WIDTH
 import org.grakovne.lissen.ui.adaptive.tv.TV_SECTION_SPACING
+import org.grakovne.lissen.ui.adaptive.tv.tvSidePanel
 import org.grakovne.lissen.ui.adaptive.tv.tvWindowHeight
 import org.grakovne.lissen.ui.adaptive.tv.tvWindowWidth
 import org.grakovne.lissen.ui.components.AsyncShimmeringImage
@@ -699,8 +700,7 @@ private fun TvChapterList(
     state = listState,
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     items(chapters.size, key = { chapters[it].id }) { index ->

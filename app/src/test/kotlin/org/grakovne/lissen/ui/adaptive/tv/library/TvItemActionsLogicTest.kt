@@ -204,4 +204,28 @@ class TvItemActionsLogicTest {
       assertNull(tvApiUrl("not a host", "api/me"))
     }
   }
+
+  @Nested
+  inner class LongPressRelease {
+    @Test
+    fun `held OK repeats are swallowed`() {
+      assertEquals(TvSelectGuard.SWALLOW, tvSelectGuard(armed = false, selectKey = true, keyUp = false, repeatCount = 5))
+    }
+
+    @Test
+    fun `the release is swallowed and arms the panel`() {
+      assertEquals(TvSelectGuard.ARM_AND_SWALLOW, tvSelectGuard(armed = false, selectKey = true, keyUp = true, repeatCount = 0))
+    }
+
+    @Test
+    fun `a fresh press arms and clicks`() {
+      assertEquals(TvSelectGuard.ARM_AND_PASS, tvSelectGuard(armed = false, selectKey = true, keyUp = false, repeatCount = 0))
+    }
+
+    @Test
+    fun `other keys and an armed panel pass`() {
+      assertEquals(TvSelectGuard.PASS, tvSelectGuard(armed = false, selectKey = false, keyUp = false, repeatCount = 3))
+      assertEquals(TvSelectGuard.PASS, tvSelectGuard(armed = true, selectKey = true, keyUp = false, repeatCount = 3))
+    }
+  }
 }

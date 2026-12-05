@@ -2,11 +2,9 @@ package org.grakovne.lissen.ui.adaptive.tv.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,7 +48,7 @@ import org.grakovne.lissen.domain.LibraryEntry
 import org.grakovne.lissen.domain.LibraryType
 import org.grakovne.lissen.domain.downloadableSeries
 import org.grakovne.lissen.playback.service.calculateChapterIndex
-import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_WIDTH
+import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_TEXT_INSET
 import org.grakovne.lissen.ui.adaptive.tv.player.TvDownloadsPanel
 import org.grakovne.lissen.ui.adaptive.tv.player.TvItemInfoPanel
 import org.grakovne.lissen.ui.adaptive.tv.player.TvPanelTitle
@@ -58,6 +56,7 @@ import org.grakovne.lissen.ui.adaptive.tv.player.TvPendingStart
 import org.grakovne.lissen.ui.adaptive.tv.player.formatTvStartTime
 import org.grakovne.lissen.ui.adaptive.tv.player.parseTvStartTime
 import org.grakovne.lissen.ui.adaptive.tv.player.tvPanelItemColors
+import org.grakovne.lissen.ui.adaptive.tv.tvSidePanel
 import org.grakovne.lissen.ui.extensions.formatTime
 import org.grakovne.lissen.ui.navigation.AppNavigationService
 import org.grakovne.lissen.viewmodel.CachingModelView
@@ -164,6 +163,7 @@ internal fun TvItemActionsPanel(
   var confirmReset by remember(target.id) { mutableStateOf(false) }
   var working by remember(target.id) { mutableStateOf(false) }
   var failed by remember(target.id) { mutableStateOf(false) }
+  var armed by remember(target.id) { mutableStateOf(false) }
 
   LaunchedEffect(target.id) {
     item = actions.fetchItem(target.id)
@@ -271,8 +271,37 @@ internal fun TvItemActionsPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight(),
+        .tvSidePanel()
+        .onPreviewKeyEvent { event ->
+          // The panel opens while OK is still held from the long press. Its repeats and its
+          // release must not click the row that just got the focus.
+          val guard =
+            tvSelectGuard(
+              armed = armed,
+              selectKey = event.isSelectKey(),
+              keyUp = event.type == KeyEventType.KeyUp,
+              repeatCount = event.nativeKeyEvent.repeatCount,
+            )
+          when (guard) {
+            TvSelectGuard.PASS -> {
+              false
+            }
+
+            TvSelectGuard.ARM_AND_PASS -> {
+              armed = true
+              false
+            }
+
+            TvSelectGuard.SWALLOW -> {
+              true
+            }
+
+            TvSelectGuard.ARM_AND_SWALLOW -> {
+              armed = true
+              true
+            }
+          }
+        },
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "title") {
@@ -281,7 +310,7 @@ internal fun TvItemActionsPanel(
         style = MaterialTheme.typography.titleMedium,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = TV_PANEL_TEXT_INSET, vertical = 8.dp),
       )
     }
 
@@ -411,7 +440,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tvActionsMainRows(
   }
 
   if (itemLoaded.not()) {
-    item(key = "loading") { CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp) }
+    item(key = "loading") {
+      CircularProgressIndicator(
+        modifier = Modifier.padding(start = TV_PANEL_TEXT_INSET).size(24.dp),
+        strokeWidth = 2.dp,
+      )
+    }
   }
 
   if (item != null) {
@@ -458,7 +492,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tvActionsMainRows(
   }
 
   if (podcast.not() && progressState is TvProgressState.Loading) {
-    item(key = "progress_loading") { CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp) }
+    item(key = "progress_loading") {
+      CircularProgressIndicator(
+        modifier = Modifier.padding(start = TV_PANEL_TEXT_INSET).size(24.dp),
+        strokeWidth = 2.dp,
+      )
+    }
   }
 
   if (rows.markFinished) {
@@ -500,7 +539,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tvActionsMainRows(
       Text(
         text = stringResource(R.string.tv_item_action_failed),
         color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.padding(vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = TV_PANEL_TEXT_INSET, vertical = 8.dp),
       )
     }
   }
@@ -544,12 +583,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.tvActionsShelfRows(
         Text(
           text = stringResource(R.string.tv_item_action_list_failed),
           color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.padding(vertical = 8.dp),
+          modifier = Modifier.padding(horizontal = TV_PANEL_TEXT_INSET, vertical = 8.dp),
         )
       }
 
       books == null -> {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+        CircularProgressIndicator(modifier = Modifier.padding(start = TV_PANEL_TEXT_INSET).size(24.dp), strokeWidth = 2.dp)
       }
 
       else -> {
@@ -671,3 +710,32 @@ internal fun tvShelfFailed(
   sawLoading: Boolean,
   loading: Boolean,
 ): Boolean = loaded.not() && sawLoading && loading.not()
+
+internal enum class TvSelectGuard {
+  PASS,
+  ARM_AND_PASS,
+  SWALLOW,
+  ARM_AND_SWALLOW,
+}
+
+/**
+ * What to do with a key while the panel waits for the long-press OK to end. Until then
+ * ("armed" is false), OK repeats are swallowed and its release is swallowed and arms the
+ * panel. A fresh OK press (no repeat) means the button was already released: it arms and
+ * passes. Other keys always pass, so the d-pad moves at once.
+ */
+internal fun tvSelectGuard(
+  armed: Boolean,
+  selectKey: Boolean,
+  keyUp: Boolean,
+  repeatCount: Int,
+): TvSelectGuard =
+  when {
+    armed || selectKey.not() -> TvSelectGuard.PASS
+    keyUp -> TvSelectGuard.ARM_AND_SWALLOW
+    repeatCount == 0 -> TvSelectGuard.ARM_AND_PASS
+    else -> TvSelectGuard.SWALLOW
+  }
+
+private fun androidx.compose.ui.input.key.KeyEvent.isSelectKey(): Boolean =
+  key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter

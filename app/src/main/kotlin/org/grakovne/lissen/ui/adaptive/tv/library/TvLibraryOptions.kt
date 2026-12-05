@@ -1,9 +1,6 @@
 package org.grakovne.lissen.ui.adaptive.tv.library
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -27,7 +24,7 @@ import org.grakovne.lissen.common.LibraryOrderingDirection
 import org.grakovne.lissen.common.LibraryOrderingOption
 import org.grakovne.lissen.common.supportsHideCompleted
 import org.grakovne.lissen.domain.LibraryType
-import org.grakovne.lissen.ui.adaptive.tv.TV_PANEL_WIDTH
+import org.grakovne.lissen.ui.adaptive.tv.tvSidePanel
 import org.grakovne.lissen.viewmodel.LibrarySettingsViewModel
 
 /**
@@ -65,9 +62,7 @@ internal fun TvLibraryOptionsPanel(
   LazyColumn(
     modifier =
       Modifier
-        .width(TV_PANEL_WIDTH)
-        .fillMaxHeight()
-        .padding(start = 16.dp),
+        .tvSidePanel(),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     item(key = "downloaded_only") {

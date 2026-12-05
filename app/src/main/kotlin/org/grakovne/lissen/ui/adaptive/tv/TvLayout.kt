@@ -1,7 +1,15 @@
 package org.grakovne.lissen.ui.adaptive.tv
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,3 +86,21 @@ fun tvContentWidth(base: Dp): Dp = min(base * tvScale, tvWindowWidth - TV_OVERSC
 private const val OVERSCAN_FRACTION = 0.05f
 private const val MIN_SCALE = 0.6f
 private const val MAX_SCALE = 2f
+
+/** Text inside a side panel starts here, in line with the text of its list rows. */
+val TV_PANEL_TEXT_INSET = 16.dp
+
+/**
+ * A side panel (player panels, library options, long-press actions, replace with the server):
+ * [TV_PANEL_WIDTH] wide and full height, with a gap from the content on its left, and a
+ * rounded surface so it stands apart from the grid or the player.
+ */
+@Composable
+fun Modifier.tvSidePanel(): Modifier =
+  this
+    .width(TV_PANEL_WIDTH)
+    .fillMaxHeight()
+    .padding(start = TV_CARD_SPACING)
+    .clip(RoundedCornerShape(16.dp))
+    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+    .padding(horizontal = 8.dp, vertical = 12.dp)
